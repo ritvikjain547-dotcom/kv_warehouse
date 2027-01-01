@@ -1,0 +1,17 @@
+{
+  "name": "kv-smart-warehouse-planner",
+  "version": "2.0.0",
+  "description": "Full-stack Smart Warehouse Layout, Indoor Pick Routing, and Multi-City Inter-Warehouse Route Optimiser with Node.js backend and authentication.",
+  "main": "server.js",
+  "scripts": {
+    "start": "node server.js",
+    "dev": "node --watch server.js"
+  },
+  "engines": {
+    "node": ">=18.0.0"
+  },
+  "license": "MIT",
+  "dependencies": {
+    "mongodb": "^8.0.0"
+  }
+}

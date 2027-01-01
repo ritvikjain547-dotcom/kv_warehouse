@@ -1,0 +1,1895 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<title>KV — 3D Warehouse Digital Twin</title>
+<meta name="description" content="Interactive 3D Warehouse Digital Twin with orbit camera, stacked pallet racks, animated forklift route simulation, and live sync with the 2D floor planner.">
+<meta name="theme-color" content="#111111">
+<link rel="icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 32 32'%3E%3Crect width='32' height='32' fill='%23111'/%3E%3Ctext x='16' y='22' text-anchor='middle' fill='%23fff' font-family='sans-serif' font-weight='700' font-size='16'%3EKV%3C/text%3E%3C/svg%3E">
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+<link href="https://fonts.googleapis.com/css2?family=Anton&family=Archivo:wght@400;500;600;700&family=JetBrains+Mono:wght@400;500;600&display=swap" rel="stylesheet">
+<style>
+:root{
+  --paper:#F3EFE6;
+  --panel:rgba(251,249,244,.94);
+  --ink:#1C1A17;
+  --band:#111111;
+  --blue:#2F63FF;
+  --blue-dark:#1E4BE0;
+  --terra:#C35933;
+  --amber:#D99A2B;
+  --green:#1F8A4C;
+  --muted:#6E685E;
+  --line:rgba(28,26,23,.14);
+  --line-s:rgba(28,26,23,.26);
+  --cond:Anton, "Arial Narrow", Impact, sans-serif;
+  --sans:Archivo, system-ui, -apple-system, sans-serif;
+  --mono:"JetBrains Mono", ui-monospace, Menlo, monospace;
+}
+body.theme-night{
+  --paper:#0D121B;
+  --panel:rgba(16,22,33,.92);
+  --ink:#F3EFE6;
+  --muted:#9AA5B4;
+  --line:rgba(255,255,255,.12);
+  --line-s:rgba(255,255,255,.24);
+}
+*,*::before,*::after{box-sizing:border-box}
+html,body{margin:0;height:100%;overflow:hidden;background:var(--paper);color:var(--ink);font-family:var(--sans);-webkit-font-smoothing:antialiased}
+button,input,select{font:inherit;color:inherit}
+a{color:inherit;text-decoration:none}
+
+/* Full-viewport 3D canvas */
+#twinCanvas{display:block;width:100vw;height:100vh;height:100dvh;cursor:grab;touch-action:none}
+#twinCanvas.is-dragging{cursor:grabbing}
+#twinCanvas.is-hover-bay{cursor:pointer}
+#twinCanvas.is-move-mode{cursor:default}
+#twinCanvas.is-move-mode.is-hover-bay{cursor:move}
+#twinCanvas.is-dragging-rack{cursor:grabbing}
+#twinCanvas.is-block-mode{cursor:crosshair}
+
+/* Top-center interactive sandbox mode bar (#31 Blocked-Aisle & #37 Drag Racks) */
+.mode-bar{
+  position:fixed;left:50%;top:72px;transform:translateX(-50%);z-index:22;
+  display:flex;align-items:center;gap:6px;padding:5px 7px;
+  background:var(--panel);border:1px solid var(--line-s);
+  backdrop-filter:blur(10px);box-shadow:0 12px 28px rgba(0,0,0,.14);
+  max-width:calc(100vw - 560px);flex-wrap:wrap;justify-content:center;
+}
+.mode-grp{display:inline-flex;gap:3px;background:rgba(128,128,128,.12);padding:3px}
+.mode-btn{
+  height:28px;padding:0 11px;border:0;background:transparent;cursor:pointer;
+  font:600 9px/1 var(--mono);letter-spacing:.07em;text-transform:uppercase;
+  color:var(--ink);white-space:nowrap;transition:background .14s ease,color .14s ease;
+}
+.mode-btn:hover{color:var(--blue)}
+.mode-btn.is-on{background:var(--band);color:#fff}
+body.theme-night .mode-btn.is-on{background:var(--blue);color:#fff}
+.mode-sub{display:inline-flex;align-items:center;gap:4px;padding-left:6px;border-left:1px solid var(--line-s)}
+.mode-sub[hidden]{display:none !important}
+.obs-btn{
+  height:26px;padding:0 9px;border:1px solid var(--line);background:transparent;
+  font:600 8.5px/1 var(--mono);letter-spacing:.05em;text-transform:uppercase;
+  cursor:pointer;white-space:nowrap;
+}
+.obs-btn:hover{border-color:var(--blue);color:var(--blue)}
+.obs-btn.is-on{border-color:#E06D2B;background:rgba(224,109,43,.15);color:#C35933}
+body.theme-night .obs-btn.is-on{border-color:#F59E0B;background:rgba(245,158,11,.22);color:#FCD34D}
+.obs-clear{color:#C35933;border-color:rgba(195,89,51,.35)}
+.obs-clear:hover{background:#C35933;color:#fff;border-color:#C35933}
+.mode-delta{
+  padding:4px 9px;font:700 9px/1 var(--mono);letter-spacing:.05em;white-space:nowrap;
+  background:rgba(47,99,255,.12);color:var(--blue);border:1px solid rgba(47,99,255,.32);
+}
+.mode-delta.is-good{background:rgba(22,163,74,.14);color:#15803D;border-color:rgba(22,163,74,.38)}
+.mode-delta.is-warn{background:rgba(224,109,43,.16);color:#C35933;border-color:rgba(224,109,43,.45)}
+.mode-delta.is-err{background:#DC2626;color:#fff;border-color:#DC2626}
+body.theme-night .mode-delta.is-good{color:#4ADE80}
+body.theme-night .mode-delta.is-warn{color:#FDBA74}
+.mode-delta[hidden]{display:none !important}
+
+/* Top navigation HUD */
+.hud-top{
+  position:fixed;top:14px;left:14px;right:14px;z-index:20;
+  display:flex;align-items:center;justify-content:space-between;gap:12px;pointer-events:none;
+}
+.hud-top>*{pointer-events:auto}
+.brand-card{
+  display:flex;align-items:center;gap:12px;padding:9px 14px;
+  background:var(--panel);border:1px solid var(--line-s);
+  backdrop-filter:blur(10px);box-shadow:0 12px 30px rgba(0,0,0,.1);
+}
+.brand-logo{
+  width:32px;height:32px;display:grid;place-items:center;background:var(--band);color:#fff;
+  font:700 14px/1 var(--sans);letter-spacing:-.05em;
+}
+body.theme-night .brand-logo{background:var(--blue)}
+.brand-card small{display:block;font:600 8.5px/1 var(--mono);letter-spacing:.14em;color:var(--blue);text-transform:uppercase;margin-bottom:3px}
+.brand-card strong{display:block;font:700 13.5px/1.15 var(--sans);letter-spacing:-.01em}
+
+.top-actions{display:flex;flex-wrap:wrap;align-items:center;gap:7px;justify-content:flex-end}
+.hud-btn{
+  height:36px;padding:0 13px;border:1px solid var(--line-s);background:var(--panel);
+  font:600 9.5px/1 var(--mono);letter-spacing:.08em;text-transform:uppercase;
+  display:inline-flex;align-items:center;gap:7px;cursor:pointer;
+  backdrop-filter:blur(10px);box-shadow:0 8px 22px rgba(0,0,0,.08);
+  transition:border-color .15s ease,background .15s ease,color .15s ease;
+}
+.hud-btn:hover{border-color:var(--blue);color:var(--blue)}
+.hud-btn.is-active,.hud-btn.is-primary{background:var(--blue);border-color:var(--blue);color:#fff}
+.hud-btn.is-primary:hover{background:var(--blue-dark)}
+
+/* Left floating control rail */
+.hud-left{
+  position:fixed;left:14px;top:76px;z-index:18;width:236px;
+  display:grid;gap:9px;max-height:calc(100dvh - 150px);overflow-y:auto;scrollbar-width:none;
+}
+.hud-left::-webkit-scrollbar{display:none}
+.hud-card{
+  background:var(--panel);border:1px solid var(--line-s);padding:12px 13px;
+  backdrop-filter:blur(10px);box-shadow:0 12px 30px rgba(0,0,0,.08);
+  display:grid;gap:9px;
+}
+.hud-lbl{
+  display:flex;align-items:center;justify-content:space-between;
+  font:600 8.5px/1 var(--mono);letter-spacing:.12em;text-transform:uppercase;color:var(--muted);
+}
+.hud-lbl b{color:var(--blue)}
+.cam-grid{display:grid;grid-template-columns:1fr 1fr;gap:5px}
+.mini-btn{
+  height:30px;padding:0 8px;border:1px solid var(--line);background:transparent;
+  font:600 9px/1 var(--mono);letter-spacing:.05em;cursor:pointer;transition:all .14s ease;
+}
+.mini-btn:hover{border-color:var(--blue);color:var(--blue)}
+.mini-btn.is-on{background:var(--blue);border-color:var(--blue);color:#fff}
+
+.toggle-line{
+  display:flex;align-items:center;justify-content:space-between;gap:8px;
+  font:500 10.5px/1.2 var(--sans);cursor:pointer;
+}
+.toggle-line input{accent-color:var(--blue);width:14px;height:14px;cursor:pointer}
+
+.legend-rows{display:grid;gap:5px;font:500 9.5px/1.2 var(--mono);color:var(--muted)}
+.legend-row{display:flex;align-items:center;gap:8px}
+.lg-sw{width:12px;height:12px;border:1px solid rgba(0,0,0,.18);flex:0 0 auto}
+
+/* Right floating bay inspector */
+.hud-right{
+  position:fixed;right:14px;top:76px;z-index:18;width:268px;
+  display:grid;gap:9px;
+}
+.insp-head{display:flex;align-items:center;gap:10px}
+.insp-badge{
+  min-width:52px;height:38px;padding:0 9px;display:grid;place-items:center;
+  background:var(--band);color:#fff;font:400 19px/1 var(--cond);letter-spacing:.03em;
+  white-space:nowrap;flex:0 0 auto;
+}
+body.theme-night .insp-badge{background:var(--blue)}
+.insp-head small{display:block;font:600 8px/1 var(--mono);letter-spacing:.1em;color:var(--blue);margin-bottom:3px;text-transform:uppercase}
+.insp-head strong{display:block;font:700 13px/1.2 var(--sans)}
+.insp-field{display:grid;gap:4px;font:600 8.5px/1 var(--mono);letter-spacing:.08em;text-transform:uppercase;color:var(--muted)}
+.insp-field input[type="text"],.insp-field select{
+  height:32px;padding:0 9px;border:1px solid var(--line-s);background:rgba(255,255,255,.85);
+  color:#1C1A17;font:500 11px/1 var(--sans);outline:none;
+}
+body.theme-night .insp-field input[type="text"],body.theme-night .insp-field select{
+  background:rgba(255,255,255,.08);color:#F3EFE6;
+}
+.insp-field input[type="range"]{width:100%;accent-color:var(--blue);cursor:pointer}
+.insp-range-row{display:flex;justify-content:space-between;align-items:center}
+
+/* Bottom floating simulation transport bar */
+.hud-bottom{
+  position:fixed;left:50%;bottom:16px;transform:translateX(-50%);z-index:20;
+  display:flex;align-items:center;gap:12px;padding:9px 14px;
+  background:var(--band);color:#fff;border:1px solid rgba(255,255,255,.16);
+  box-shadow:0 18px 46px rgba(0,0,0,.3);max-width:calc(100vw - 24px);
+}
+.sim-play{
+  height:34px;padding:0 14px;border:0;background:var(--blue);color:#fff;
+  font:600 10px/1 var(--mono);letter-spacing:.08em;text-transform:uppercase;
+  cursor:pointer;display:inline-flex;align-items:center;gap:6px;white-space:nowrap;
+}
+.sim-play:hover{background:var(--blue-dark)}
+.sim-stats{display:flex;align-items:center;gap:16px;font:500 9.5px/1.2 var(--mono);white-space:nowrap}
+.sim-stats small{display:block;font-size:7.5px;letter-spacing:.1em;color:rgba(255,255,255,.55);text-transform:uppercase;margin-bottom:3px}
+.sim-stats b{font-size:12.5px;color:#fff}
+.sim-prog{width:130px;height:5px;background:rgba(255,255,255,.2);overflow:hidden;border-radius:99px}
+.sim-prog i{display:block;height:100%;background:var(--blue);width:0%}
+.sim-spd{
+  height:30px;padding:0 8px;border:1px solid rgba(255,255,255,.24);background:transparent;color:#fff;
+  font:600 9.5px/1 var(--mono);cursor:pointer;
+}
+.sim-spd option{background:#111;color:#fff}
+
+.hint-chip{
+  position:fixed;right:14px;bottom:78px;z-index:16;
+  padding:6px 10px;background:var(--panel);border:1px solid var(--line);
+  font:500 8.5px/1 var(--mono);letter-spacing:.06em;color:var(--muted);pointer-events:none;
+}
+.toast{
+  position:fixed;left:50%;top:120px;transform:translate(-50%,-10px);z-index:50;
+  padding:9px 15px;background:var(--band);color:#fff;border:1px solid rgba(255,255,255,.16);
+  font:500 10px/1.2 var(--mono);letter-spacing:.05em;opacity:0;pointer-events:none;
+  transition:opacity .2s ease,transform .2s ease;
+}
+.toast.is-show{opacity:1;transform:translate(-50%,0)}
+
+@media (max-width:900px){
+  .hud-left{width:200px;top:114px}
+  .hud-right{width:220px;top:114px}
+  .mode-bar{max-width:calc(100vw - 28px);top:66px}
+  .sim-prog{display:none}
+}
+@media (max-width:680px){
+  .hud-top{flex-direction:column;align-items:stretch;gap:6px;top:10px;left:10px;right:10px}
+  .mode-bar{top:98px;left:10px;right:10px;transform:none;max-width:none;padding:4px 5px;gap:4px}
+  .mode-btn{height:25px;padding:0 8px;font-size:8px}
+  .mode-sub{padding-left:0;border-left:0}
+  .obs-btn{height:24px;padding:0 7px;font-size:8px}
+  .brand-card{padding:7px 10px;gap:9px}
+  .brand-card strong{font-size:12.5px}
+  .top-actions{justify-content:flex-start;flex-wrap:nowrap;overflow-x:auto;scrollbar-width:none;gap:5px}
+  .top-actions::-webkit-scrollbar{display:none}
+  .hud-btn{height:30px;padding:0 10px;font-size:8.5px;white-space:nowrap;flex:0 0 auto}
+  .toast{top:auto;bottom:68px;max-width:calc(100vw - 24px);text-align:center}
+  .hud-left{top:auto;bottom:66px;left:10px;width:calc(50vw - 14px);max-height:190px}
+  .hud-right{top:auto;bottom:66px;right:10px;width:calc(50vw - 14px);max-height:190px;overflow-y:auto}
+  .hud-card{padding:10px}
+  .hud-bottom{bottom:10px;left:8px;right:8px;transform:none;max-width:none;justify-content:space-between;gap:6px;padding:6px 8px}
+  .sim-play{height:30px;padding:0 10px;font-size:8.5px}
+  .sim-stats{min-width:0;flex:1;overflow:hidden}
+  .sim-stats>div{min-width:0;overflow:hidden}
+  .sim-stats b{display:block;font-size:11px;overflow:hidden;text-overflow:ellipsis}
+  .sim-stats .hide-m{display:none}
+  .sim-spd{height:28px;padding:0 5px;font-size:9px;flex:0 0 auto}
+  .hint-chip{display:none}
+  .top-actions .hide-m{display:none}
+}
+</style>
+</head>
+<body>
+
+<canvas id="twinCanvas" aria-label="Interactive 3D Warehouse Digital Twin"></canvas>
+
+<!-- Top Bar -->
+<header class="hud-top">
+  <div class="brand-card">
+    <a class="brand-logo" href="index.html" title="Back to main site">KV</a>
+    <div>
+      <small>3D Digital Twin · Live Sync</small>
+      <strong id="whTitle">North Dock Warehouse (48 × 30 m)</strong>
+    </div>
+  </div>
+  <div class="top-actions">
+    <button class="hud-btn" id="themeBtn" type="button">Blueprint Night</button>
+    <button class="hud-btn hide-m" id="shotBtn" type="button">Save PNG</button>
+    <button class="hud-btn is-primary" id="syncBtn" type="button">Sync 2D Planner</button>
+    <a class="hud-btn" href="index.html#planner">&larr; Back to 2D</a>
+  </div>
+</header>
+
+<!-- Interactive Sandbox Mode Bar (#31 Blocked-Aisle & #37 Drag-to-Move Racks) -->
+<nav class="mode-bar" id="modeBar" aria-label="3D interaction modes">
+  <div class="mode-grp" role="tablist">
+    <button class="mode-btn is-on" data-mode="orbit" type="button" role="tab">Orbit</button>
+    <button class="mode-btn" data-mode="move" type="button" role="tab" title="Drag racks live on the 3D floor to recompute routes">Move Racks</button>
+    <button class="mode-btn" data-mode="block" type="button" role="tab" title="Click aisles to drop cones, spills or pallets">Block Aisle</button>
+  </div>
+  <div class="mode-sub" id="blockSub" hidden>
+    <button class="obs-btn is-on" data-obs="cone" type="button">Cone</button>
+    <button class="obs-btn" data-obs="spill" type="button">Spill</button>
+    <button class="obs-btn" data-obs="pallet" type="button">Pallet</button>
+    <button class="obs-btn obs-clear" id="clearObsBtn" type="button">Clear</button>
+  </div>
+  <span class="mode-delta" id="modeDelta" hidden>0 m</span>
+</nav>
+
+<!-- Left Camera & Display Controls -->
+<aside class="hud-left" aria-label="3D view controls">
+  <section class="hud-card">
+    <div class="hud-lbl"><span>Camera Views</span><b>360° ORBIT</b></div>
+    <div class="cam-grid">
+      <button class="mini-btn is-on" data-cam="iso" type="button">Isometric</button>
+      <button class="mini-btn" data-cam="top" type="button">Top-Down</button>
+      <button class="mini-btn" data-cam="dock" type="button">Front Dock</button>
+      <button class="mini-btn" data-cam="aisle" type="button">Aisle Low</button>
+    </div>
+    <div class="cam-grid">
+      <button class="mini-btn" id="zoomInBtn" type="button">+ Zoom</button>
+      <button class="mini-btn" id="zoomOutBtn" type="button">− Zoom</button>
+    </div>
+  </section>
+
+  <section class="hud-card">
+    <div class="hud-lbl"><span>3D Layers</span></div>
+    <label class="toggle-line"><span>Walls &amp; roof trusses</span><input id="optWalls" type="checkbox" checked></label>
+    <label class="toggle-line"><span>Floating bay labels</span><input id="optLabels" type="checkbox" checked></label>
+    <label class="toggle-line"><span>Capacity heat colors</span><input id="optHeat" type="checkbox"></label>
+    <label class="toggle-line"><span>Pick route &amp; beacons</span><input id="optRoute" type="checkbox" checked></label>
+    <label class="toggle-line"><span>Follow forklift camera</span><input id="optFollow" type="checkbox"></label>
+    <div class="insp-field">
+      <div class="insp-range-row"><span>Total racks</span><b id="rackCountVal">12 Racks</b></div>
+      <div style="display:grid;grid-template-columns:30px 1fr 30px;gap:5px;align-items:center">
+        <button class="mini-btn" id="rackSubBtn" type="button" title="Remove 1 rack" style="height:26px;padding:0">−</button>
+        <input id="rackCountRange" type="range" min="2" max="24" step="1" value="12" aria-label="Number of racks in warehouse">
+        <button class="mini-btn" id="rackAddBtn" type="button" title="Add 1 rack" style="height:26px;padding:0">+</button>
+      </div>
+    </div>
+    <div class="insp-field">
+      <div class="insp-range-row"><span>Resize target</span><b id="dimScopeLbl">ALL RACKS</b></div>
+      <div class="cam-grid">
+        <button class="mini-btn is-on" id="scopeAllBtn" type="button" style="height:24px;font-size:8px">All Racks</button>
+        <button class="mini-btn" id="scopeSelBtn" type="button" style="height:24px;font-size:8px">Selected Bay</button>
+      </div>
+    </div>
+    <div class="insp-field">
+      <div class="insp-range-row"><span>Rack width (X)</span><b id="rackWVal">4.5 m</b></div>
+      <input id="rackWRange" type="range" min="1.5" max="6.0" step="0.5" value="4.5" aria-label="Rack width in metres">
+    </div>
+    <div class="insp-field">
+      <div class="insp-range-row"><span>Rack length (Z)</span><b id="rackLVal">8.5 m</b></div>
+      <input id="rackLRange" type="range" min="3.0" max="10.0" step="0.5" value="8.5" aria-label="Rack length in metres">
+    </div>
+    <div class="insp-field">
+      <div class="insp-range-row"><span>Rack height (Y)</span><b id="rackHVal">5.2 m</b></div>
+      <input id="rackHRange" type="range" min="2.4" max="9.0" step="0.2" value="5.2" aria-label="Rack height in metres">
+    </div>
+    <div class="insp-field">
+      <div class="insp-range-row"><span>Height tiers</span><b id="tiersVal">3 Levels</b></div>
+      <input id="tiersRange" type="range" min="2" max="5" step="1" value="3">
+    </div>
+  </section>
+
+  <section class="hud-card">
+    <div class="hud-lbl"><span>Legend</span><b id="bayCountLbl">12 BAYS</b></div>
+    <div class="legend-rows">
+      <div class="legend-row"><i class="lg-sw" style="background:#2F63FF"></i> Fast Mover (High Velocity)</div>
+      <div class="legend-row"><i class="lg-sw" style="background:#9C9384"></i> Standard Storage Bay</div>
+      <div class="legend-row"><i class="lg-sw" style="background:#596375"></i> Bulk Reserve Rack</div>
+      <div class="legend-row"><i class="lg-sw" style="background:#C35933"></i> Overstock Alert (≥85%)</div>
+    </div>
+  </section>
+</aside>
+
+<!-- Right Selected 3D Rack Inspector -->
+<aside class="hud-right" aria-label="Selected 3D rack inspector">
+  <section class="hud-card" id="inspCard">
+    <div class="insp-head">
+      <div class="insp-badge" id="inspBadge">A-03</div>
+      <div>
+        <small id="inspRole">FAST MOVER · CLICK RACK</small>
+        <strong id="inspName">Servo Motors</strong>
+      </div>
+    </div>
+    <div class="insp-field">
+      <label for="inspSku">SKU / Product Label</label>
+      <input id="inspSku" type="text" maxlength="32" placeholder="Product name">
+    </div>
+    <div class="insp-field">
+      <label for="inspClass">Velocity Class</label>
+      <select id="inspClass">
+        <option value="fast">Fast Mover</option>
+        <option value="standard">Standard</option>
+        <option value="reserve">Bulk Reserve</option>
+      </select>
+    </div>
+    <div class="insp-field">
+      <div class="insp-range-row"><span>Stock Fill %</span><b id="inspFillVal">82%</b></div>
+      <input id="inspFill" type="range" min="0" max="100" value="82">
+    </div>
+    <div class="insp-field">
+      <div class="insp-range-row"><span>Bay dimensions</span><b id="inspDims">4.5 × 8.5 × 5.2 m</b></div>
+    </div>
+    <div class="cam-grid">
+      <button class="mini-btn" id="inspQueueBtn" type="button">+ Pick stop</button>
+      <button class="mini-btn" id="inspFocusBtn" type="button">Focus bay</button>
+    </div>
+  </section>
+
+  <section class="hud-card">
+    <div class="hud-lbl"><span>Floor Summary</span><b id="sumArea">1,440 m²</b></div>
+    <div style="display:grid;grid-template-columns:1fr 1fr;gap:8px;font:500 10px/1.3 var(--mono)">
+      <div><small style="display:block;color:var(--muted);font-size:8px">AVG FILL</small><b id="sumFill" style="font-size:15px">70%</b></div>
+      <div><small style="display:block;color:var(--muted);font-size:8px">ROUTE DIST</small><b id="sumDist" style="font-size:15px">71 m</b></div>
+      <div><small style="display:block;color:var(--muted);font-size:8px">EST. TIME</small><b id="sumTime" style="font-size:15px">91 s</b></div>
+      <div><small style="display:block;color:var(--muted);font-size:8px">PICK STOPS</small><b id="sumStops" style="font-size:15px">4</b></div>
+      <div><small style="display:block;color:var(--muted);font-size:8px">TOTAL RACKS</small><b id="sumRacks" style="font-size:15px">12</b></div>
+      <div><small style="display:block;color:var(--muted);font-size:8px">PALLET SLOTS</small><b id="sumPallets" style="font-size:15px">72</b></div>
+      <div style="grid-column:1 / -1;border-top:1px solid var(--line);padding-top:6px;display:flex;justify-content:space-between;align-items:baseline">
+        <small style="color:var(--muted);font-size:8px">RACK VOLUME</small>
+        <b id="sumVol" style="font-size:13px;color:var(--blue)">2,387 m³</b>
+      </div>
+    </div>
+  </section>
+</aside>
+
+<!-- Bottom Simulation Transport Bar -->
+<footer class="hud-bottom" role="region" aria-label="Forklift simulation controls">
+  <button class="sim-play" id="simPlayBtn" type="button">❚❚ Pause</button>
+  <button class="sim-spd" id="simRestartBtn" type="button" title="Restart route">↺</button>
+  <div class="sim-stats">
+    <div><small>Forklift Status</small><b id="simTarget">Heading to A-01</b></div>
+    <div class="hide-m"><small>Travelled</small><b id="simDist">0 / 71 m</b></div>
+    <div class="sim-prog" aria-hidden="true"><i id="simProgBar"></i></div>
+  </div>
+  <select class="sim-spd" id="simSpeed" aria-label="Simulation speed">
+    <option value="1">1×</option>
+    <option value="2" selected>2×</option>
+    <option value="4">4×</option>
+  </select>
+</footer>
+
+<div class="hint-chip" id="hintChip">DRAG TO ORBIT · SCROLL TO ZOOM · CLICK RACK TO EDIT</div>
+<div class="toast" id="toast" role="status" aria-live="polite"></div>
+
+<script>
+(() => {
+  "use strict";
+
+  const STORE_KEY = "kv_warehouse_app_v2";
+  const FLOOR = { x: 56, y: 42, w: 796, h: 456 };
+  const STEP = 10;
+  const COLS = Math.floor((FLOOR.w - 20) / STEP);
+  const ROWS = Math.floor((FLOOR.h - 20) / STEP);
+  const GX0 = FLOOR.x + 14, GY0 = FLOOR.y + 14;
+
+  const DEFAULT_SHELVES = [
+    { id: "A-01", x: 140, y: 100, w: 72, h: 132, used: 74, speed: "fast",     sku: "Hydraulic Valves" },
+    { id: "A-02", x: 140, y: 292, w: 72, h: 120, used: 56, speed: "standard", sku: "Filter Cartridges" },
+    { id: "A-03", x: 258, y: 100, w: 72, h: 132, used: 82, speed: "fast",     sku: "Servo Motors" },
+    { id: "A-04", x: 258, y: 292, w: 72, h: 120, used: 68, speed: "standard", sku: "Relay Switches" },
+    { id: "B-01", x: 376, y: 100, w: 72, h: 132, used: 91, speed: "reserve",  sku: "Bulk Steel Stock" },
+    { id: "B-02", x: 376, y: 292, w: 72, h: 120, used: 61, speed: "fast",     sku: "Cold-Chain Packs" },
+    { id: "B-03", x: 494, y: 100, w: 72, h: 132, used: 77, speed: "standard", sku: "Drive Belts" },
+    { id: "B-04", x: 494, y: 292, w: 72, h: 120, used: 49, speed: "reserve",  sku: "Seasonal Crates" },
+    { id: "C-01", x: 612, y: 100, w: 72, h: 132, used: 88, speed: "fast",     sku: "Sensor Modules" },
+    { id: "C-02", x: 612, y: 292, w: 72, h: 120, used: 53, speed: "standard", sku: "Packaging Film" },
+    { id: "C-03", x: 730, y: 100, w: 46, h: 132, used: 66, speed: "standard", sku: "Label Rolls" },
+    { id: "C-04", x: 730, y: 292, w: 46, h: 120, used: 72, speed: "fast",     sku: "Express Parcels" }
+  ];
+
+  // State loaded from localStorage + optional Node.js /api/workspace
+  let whName = "North Dock Warehouse";
+  let lengthM = 48, widthM = 30;
+  let shelves = DEFAULT_SHELVES.map(s => ({ ...s }));
+  let pickQueue = ["A-01", "A-03", "C-01", "C-04"];
+  let startPoint = { x: 114, y: 446, name: "Receiving dock" };
+  let endPoint = { x: 792, y: 446, name: "Dispatch staging" };
+  let selectedId = "A-03";
+  let hoveredId = null;
+  let rackTiers = 3;
+  let rackWidthM = 4.5, rackLengthM = 8.5, rackHeightM = 5.2;
+  let dimScope = "all"; // "all" | "selected"
+  let backendOnline = false;
+
+  // 3D display options
+  let showWalls = true, showLabels = true, heatMode = false, showRoute = true, followForklift = false;
+  let isNight = false;
+
+  // Orbit camera (yaw around Y, pitch tilt from horizontal)
+  let cam = {
+    yaw: -0.62, pitch: 0.56, zoom: 1.0, tx: 0, tz: 0,
+    wYaw: -0.62, wPitch: 0.56, wZoom: 1.0, wTx: 0, wTz: 0
+  };
+
+  // Simulation & interactive sandbox state (#31 obstacles & #37 drag racks)
+  let simPlaying = true, simSpeed = 2, simProgress = 0; // 0..totalPx
+  let routeData = { pts: [], stopMarks: [], totalM: 0, totalPx: 0, cumLen: [0] };
+  let bayHitRegions = [];
+  let editMode = "orbit"; // "orbit" | "move" | "block"
+  let obstacleType = "cone"; // "cone" | "spill" | "pallet"
+  let obstacles = []; // { id, type, x, y, r } in 2D floor coords
+  let baselineDistM = null;
+  let blockedLegCount = 0;
+  let dragRack = null; // { id, origX, origY, offsetX, offsetY, valid, startDistM }
+  let hoverFloorPt = null;
+  const OBS_RADII = { cone: 16, spill: 22, pallet: 20 };
+
+  // DOM refs
+  const cv = document.getElementById("twinCanvas");
+  const ctx = cv.getContext("2d");
+  const whTitle = document.getElementById("whTitle");
+  const toastEl = document.getElementById("toast");
+  const inspBadge = document.getElementById("inspBadge");
+  const inspRole = document.getElementById("inspRole");
+  const inspName = document.getElementById("inspName");
+  const inspSku = document.getElementById("inspSku");
+  const inspClass = document.getElementById("inspClass");
+  const inspFill = document.getElementById("inspFill");
+  const inspFillVal = document.getElementById("inspFillVal");
+  const inspQueueBtn = document.getElementById("inspQueueBtn");
+
+  let toastTimer = null;
+  function showToast(msg) {
+    toastEl.textContent = msg;
+    toastEl.classList.add("is-show");
+    clearTimeout(toastTimer);
+    toastTimer = setTimeout(() => toastEl.classList.remove("is-show"), 2400);
+  }
+
+  function readLocalStore() {
+    try { return JSON.parse(localStorage.getItem(STORE_KEY) || "{}"); } catch { return {}; }
+  }
+  function saveToLocalAndBackend() {
+    const store = readLocalStore();
+    const nextPlanner = {
+      ...(store.planner || {}),
+      shelves: shelves.map(s => ({ ...s })),
+      selectedShelfId: selectedId,
+      length: lengthM,
+      width: widthM,
+      startPoint: { ...startPoint },
+      endPoint: { ...endPoint },
+      routeMode: pickQueue.length ? "batch" : "single",
+      pickQueue: [...pickQueue],
+      obstacles: obstacles.map(o => ({ ...o })),
+      rackDims: { widthM: rackWidthM, lengthM: rackLengthM, heightM: rackHeightM, tiers: rackTiers }
+    };
+    try {
+      localStorage.setItem(STORE_KEY, JSON.stringify({ ...store, planner: nextPlanner, updatedAt: Date.now() }));
+    } catch {}
+    if (backendOnline) {
+      fetch("/api/workspace", {
+        method: "PUT",
+        credentials: "include",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ planner: nextPlanner, network: store.network || undefined })
+      }).catch(() => {});
+    }
+  }
+
+  function applyPlannerData(pl) {
+    if (!pl) return;
+    if (Array.isArray(pl.shelves) && pl.shelves.length) shelves = pl.shelves.map(s => ({ ...s }));
+    if (pl.length >= 10) lengthM = Number(pl.length);
+    if (pl.width >= 10) widthM = Number(pl.width);
+    if (pl.startPoint) startPoint = { ...pl.startPoint };
+    if (pl.endPoint) endPoint = { ...pl.endPoint };
+    if (Array.isArray(pl.pickQueue) && pl.pickQueue.length) {
+      pickQueue = pl.pickQueue.filter(id => shelves.some(s => s.id === id));
+    } else {
+      pickQueue = ["A-01", "A-03", "C-01", "C-04"].filter(id => shelves.some(s => s.id === id));
+    }
+    if (Array.isArray(pl.obstacles)) {
+      obstacles = pl.obstacles.filter(o => o && Number.isFinite(o.x) && Number.isFinite(o.y)).map(o => ({ ...o }));
+    }
+    if (pl.rackDims) {
+      if (Number.isFinite(Number(pl.rackDims.widthM))) rackWidthM = clamp(Number(pl.rackDims.widthM), 1.5, 6.0);
+      if (Number.isFinite(Number(pl.rackDims.lengthM))) rackLengthM = clamp(Number(pl.rackDims.lengthM), 3.0, 10.0);
+      if (Number.isFinite(Number(pl.rackDims.heightM))) rackHeightM = clamp(Number(pl.rackDims.heightM), 2.4, 9.0);
+      if (Number.isFinite(Number(pl.rackDims.tiers))) rackTiers = clamp(Math.round(Number(pl.rackDims.tiers)), 2, 5);
+    }
+    if (pl.selectedShelfId && shelves.some(s => s.id === pl.selectedShelfId)) selectedId = pl.selectedShelfId;
+    else selectedId = shelves[0]?.id || "";
+    whTitle.textContent = `${whName} (${lengthM} × ${widthM} m)`;
+    recomputeRoute();
+    syncInspector();
+    syncSummary();
+  }
+
+  // Exact world mapping from 2D floor (56..852, 42..498) to centered 3D metres space
+  const CX = FLOOR.x + FLOOR.w / 2;
+  const CY = FLOOR.y + FLOOR.h / 2;
+  const W_SCALE = 1 / 12; // ~66x38 3D units for comfortable camera perspective
+  const w2x = (x2) => (x2 - CX) * W_SCALE;
+  const w2z = (y2) => (y2 - CY) * W_SCALE;
+  const F_HW = (FLOOR.w / 2) * W_SCALE;
+  const F_HD = (FLOOR.h / 2) * W_SCALE;
+
+  // Turn-minimizing Dijkstra (Float64Array) matching 2D Floor Planner + #31 live obstacle rerouting
+  const clamp = (v, a, b) => Math.min(b, Math.max(a, v));
+  function isBlockedXY(x, y, ignoreObstacles = false) {
+    if (x < FLOOR.x + 12 || x > FLOOR.x + FLOOR.w - 12 || y < FLOOR.y + 12 || y > FLOOR.y + FLOOR.h - 12) return true;
+    if (shelves.some(s => x > s.x - 6 && x < s.x + s.w + 6 && y > s.y - 6 && y < s.y + s.h + 6)) return true;
+    if (!ignoreObstacles && obstacles.length) {
+      if (obstacles.some(o => Math.hypot(x - o.x, y - o.y) < (o.r || 18))) return true;
+    }
+    return false;
+  }
+  const toGrid = pt => ({ c: clamp(Math.round((pt.x - GX0) / STEP), 0, COLS), r: clamp(Math.round((pt.y - GY0) / STEP), 0, ROWS) });
+  const toWorld = (c, r) => ({ x: GX0 + c * STEP, y: GY0 + r * STEP });
+  function nearestWalkableCell(pt, ignoreObstacles = false) {
+    const g = toGrid(pt), queue = [g], seen = new Set([g.c + "," + g.r]), dirs = [[1,0],[-1,0],[0,1],[0,-1]];
+    for (let i = 0; i < queue.length; i++) {
+      const cur = queue[i], w = toWorld(cur.c, cur.r);
+      if (!isBlockedXY(w.x, w.y, ignoreObstacles)) return cur;
+      for (const [dc, dr] of dirs) {
+        const nc = cur.c + dc, nr = cur.r + dr, k = nc + "," + nr;
+        if (nc >= 0 && nc <= COLS && nr >= 0 && nr <= ROWS && !seen.has(k)) { seen.add(k); queue.push({ c: nc, r: nr }); }
+      }
+    }
+    return { c: 0, r: 0 };
+  }
+  function computeAisleRoute(fromPt, toPt, ignoreObstacles = false) {
+    const sC = nearestWalkableCell(fromPt, ignoreObstacles), eC = nearestWalkableCell(toPt, ignoreObstacles);
+    if (sC.c === eC.c && sC.r === eC.r) {
+      const p = toWorld(sC.c, sC.r);
+      return { path: [p], blocked: false };
+    }
+    const dirs = [[1,0],[0,1],[-1,0],[0,-1]], stride = COLS + 1;
+    const blocked = new Uint8Array(stride * (ROWS + 1));
+    for (let r = 0; r <= ROWS; r++) for (let c = 0; c <= COLS; c++) {
+      const wp = toWorld(c, r);
+      if (isBlockedXY(wp.x, wp.y, ignoreObstacles)) blocked[r * stride + c] = 1;
+    }
+    blocked[sC.r * stride + sC.c] = 0;
+    blocked[eC.r * stride + eC.c] = 0;
+    const totalStates = stride * (ROWS + 1) * 4;
+    const dist = new Float64Array(totalStates).fill(1e9);
+    const prev = new Int32Array(totalStates).fill(-1);
+    const heapC = [], heapS = [];
+    const push = (cost, st) => {
+      heapC.push(cost); heapS.push(st);
+      let i = heapC.length - 1;
+      while (i > 0) {
+        const p = (i - 1) >> 1;
+        if (heapC[p] <= heapC[i]) break;
+        [heapC[p], heapC[i]] = [heapC[i], heapC[p]];
+        [heapS[p], heapS[i]] = [heapS[i], heapS[p]];
+        i = p;
+      }
+    };
+    const pop = () => {
+      const top = [heapC[0], heapS[0]], lc = heapC.pop(), ls = heapS.pop();
+      if (heapC.length) {
+        heapC[0] = lc; heapS[0] = ls;
+        let i = 0, n = heapC.length;
+        while (true) {
+          let l = i * 2 + 1, ri = l + 1, sm = i;
+          if (l < n && heapC[l] < heapC[sm]) sm = l;
+          if (ri < n && heapC[ri] < heapC[sm]) sm = ri;
+          if (sm === i) break;
+          [heapC[sm], heapC[i]] = [heapC[i], heapC[sm]];
+          [heapS[sm], heapS[i]] = [heapS[i], heapS[sm]];
+          i = sm;
+        }
+      }
+      return top;
+    };
+    const sIdx = sC.r * stride + sC.c, eIdx = eC.r * stride + eC.c;
+    for (let d = 0; d < 4; d++) { dist[sIdx * 4 + d] = 0; push(0, sIdx * 4 + d); }
+    let bestEnd = -1;
+    while (heapC.length) {
+      const [cost, st] = pop();
+      if (cost > dist[st]) continue;
+      const cellIdx = st >> 2;
+      if (cellIdx === eIdx) { bestEnd = st; break; }
+      const curDir = st & 3, cc = cellIdx % stride, cr = (cellIdx - cc) / stride;
+      for (let nd = 0; nd < 4; nd++) {
+        const nc = cc + dirs[nd][0], nr = cr + dirs[nd][1];
+        if (nc < 0 || nc > COLS || nr < 0 || nr > ROWS) continue;
+        const nCell = nr * stride + nc;
+        if (blocked[nCell]) continue;
+        const nCost = cost + 1 + (nd === curDir ? 0 : 1.65), nSt = nCell * 4 + nd;
+        if (nCost < dist[nSt]) { dist[nSt] = nCost; prev[nSt] = st; push(nCost, nSt); }
+      }
+    }
+    if (bestEnd === -1) return { path: [], blocked: true };
+    const pts = [];
+    for (let cur = bestEnd; cur !== -1; cur = prev[cur]) {
+      const ci = cur >> 2, pc = ci % stride, pr = (ci - pc) / stride;
+      pts.push(toWorld(pc, pr));
+    }
+    pts.reverse();
+    return { path: pts, blocked: false };
+  }
+
+  function bayAnchor(s) { return { x: s.x + s.w / 2, y: s.y + s.h + 12 }; }
+  function pathMetres(pts) {
+    let d = 0;
+    for (let i = 1; i < pts.length; i++) {
+      d += Math.abs(pts[i].x - pts[i - 1].x) * (lengthM / (FLOOR.w - 28));
+      d += Math.abs(pts[i].y - pts[i - 1].y) * (widthM / (FLOOR.h - 28));
+    }
+    return d;
+  }
+
+  function solveSequence(ignoreObstacles = false) {
+    const valid = pickQueue.filter(id => shelves.some(s => s.id === id));
+    const endTarget = valid.length ? { x: 792, y: 446, name: "Dispatch staging" } : endPoint;
+    const nodes = [startPoint, ...valid.map(id => bayAnchor(shelves.find(s => s.id === id))), endTarget];
+    const cache = new Map();
+    const leg = (i, j) => {
+      const k = i + ":" + j;
+      if (!cache.has(k)) {
+        const r = computeAisleRoute(nodes[i], nodes[j], ignoreObstacles);
+        cache.set(k, { ...r, dist: r.blocked ? 1e6 : pathMetres(r.path) });
+      }
+      return cache.get(k);
+    };
+
+    const n = valid.length;
+    const used = new Set();
+    let order = [], cur = 0;
+    while (order.length < n) {
+      let best = -1, bestD = Infinity;
+      for (let k = 1; k <= n; k++) {
+        if (used.has(k)) continue;
+        const d = leg(cur, k).dist;
+        if (d < bestD) { bestD = d; best = k; }
+      }
+      if (best === -1) break;
+      used.add(best); order.push(best); cur = best;
+    }
+
+    const fullSeq = [0, ...order, n + 1];
+    let pts = [], stopMarks = [], blockedLegs = 0;
+    for (let i = 0; i < fullSeq.length - 1; i++) {
+      const l = leg(fullSeq[i], fullSeq[i + 1]);
+      if (l.blocked || !l.path.length) { blockedLegs++; continue; }
+      if (i > 0) pts = pts.concat(l.path.slice(1));
+      else pts = l.path.slice();
+      if (i < order.length) {
+        const s = shelves.find(x => x.id === valid[order[i] - 1]);
+        stopMarks.push({ num: i + 1, id: s.id, sku: s.sku || "SKU", ptIndex: pts.length - 1, pt: l.path[l.path.length - 1] });
+      }
+    }
+    return { pts, stopMarks, totalM: Math.round(pathMetres(pts)), stopsCount: n, blockedLegs };
+  }
+
+  function updateDeltaBadge() {
+    const el = document.getElementById("modeDelta");
+    if (!el) return;
+    if (blockedLegCount > 0) {
+      el.hidden = false;
+      el.className = "mode-delta is-err";
+      el.textContent = `⚠ ${blockedLegCount} LEG BLOCKED`;
+      return;
+    }
+    if (dragRack && dragRack.startDistM != null) {
+      const diff = routeData.totalM - dragRack.startDistM;
+      el.hidden = false;
+      el.className = "mode-delta " + (diff < 0 ? "is-good" : diff > 0 ? "is-warn" : "");
+      el.textContent = !dragRack.valid ? "OVERLAPS RACK" : (diff === 0 ? `${routeData.totalM} m (no change)` : `${diff > 0 ? "+" : ""}${diff} m LIVE`);
+      return;
+    }
+    if (obstacles.length && baselineDistM != null) {
+      const diff = routeData.totalM - baselineDistM;
+      const dtSec = Math.round(diff / 1.2);
+      el.hidden = false;
+      el.className = "mode-delta " + (diff > 0 ? "is-warn" : "");
+      el.textContent = `${obstacles.length} BLOCK${obstacles.length > 1 ? "S" : ""} · ${diff > 0 ? `+${diff} m (+${dtSec}s)` : "0 m detour"}`;
+      return;
+    }
+    el.hidden = true;
+  }
+
+  function recomputeRoute(skipBaseline = false) {
+    const res = solveSequence(false);
+    blockedLegCount = res.blockedLegs;
+    if (obstacles.length && !skipBaseline) {
+      baselineDistM = solveSequence(true).totalM;
+    } else if (!obstacles.length) {
+      baselineDistM = null;
+    }
+
+    // Build cumulative 3D polyline length for smooth forklift movement
+    const pts3 = res.pts.map(p => ({ x: w2x(p.x), z: w2z(p.y) }));
+    const cumLen = [0];
+    for (let i = 1; i < pts3.length; i++) {
+      cumLen.push(cumLen[i - 1] + Math.hypot(pts3[i].x - pts3[i - 1].x, pts3[i].z - pts3[i - 1].z));
+    }
+    const totalPx = cumLen[cumLen.length - 1] || 0;
+    res.stopMarks.forEach(sm => { sm.atLen = cumLen[Math.min(sm.ptIndex, cumLen.length - 1)] || 0; });
+
+    routeData = { pts: pts3, stopMarks: res.stopMarks, totalM: res.totalM, totalPx, cumLen, stopsCount: res.stopsCount };
+    simProgress = Math.min(simProgress, totalPx);
+    syncSummary();
+    updateDeltaBadge();
+  }
+
+  const pxToM_X = (px) => px * (lengthM / (FLOOR.w - 28));
+  const pxToM_Y = (py) => py * (widthM / (FLOOR.h - 28));
+  const mToPx_X = (m) => m * ((FLOOR.w - 28) / lengthM);
+  const mToPx_Y = (m) => m * ((FLOOR.h - 28) / widthM);
+
+  function syncDimControls() {
+    const s = shelves.find(x => x.id === selectedId) || shelves[0];
+    const activeW = dimScope === "selected" && s ? pxToM_X(s.w) : rackWidthM;
+    const activeL = dimScope === "selected" && s ? pxToM_Y(s.h) : rackLengthM;
+    const activeH = dimScope === "selected" && s && Number.isFinite(s.heightM) ? s.heightM : rackHeightM;
+    const set = (id, v) => { const el = document.getElementById(id); if (el) el.value = String(v); };
+    const txt = (id, t) => { const el = document.getElementById(id); if (el) el.textContent = t; };
+    set("rackWRange", activeW.toFixed(1)); txt("rackWVal", `${activeW.toFixed(1)} m`);
+    set("rackLRange", activeL.toFixed(1)); txt("rackLVal", `${activeL.toFixed(1)} m`);
+    set("rackHRange", activeH.toFixed(1)); txt("rackHVal", `${activeH.toFixed(1)} m`);
+    set("tiersRange", rackTiers); txt("tiersVal", `${rackTiers} Levels`);
+    txt("dimScopeLbl", dimScope === "selected" && s ? `BAY ${s.id}` : "ALL RACKS");
+    document.getElementById("scopeAllBtn")?.classList.toggle("is-on", dimScope === "all");
+    document.getElementById("scopeSelBtn")?.classList.toggle("is-on", dimScope === "selected");
+  }
+
+  function applyRackDimensions({ wM, lM, hM }, commit = false) {
+    const targetList = dimScope === "selected" ? shelves.filter(x => x.id === selectedId) : shelves;
+    if (!targetList.length) return;
+    targetList.forEach(s => {
+      if (wM != null) {
+        const cx = s.x + s.w / 2;
+        const nw = Math.round(clamp(mToPx_X(wM), 22, 130));
+        s.w = nw;
+        s.x = Math.round(clamp(cx - nw / 2, FLOOR.x + 14, FLOOR.x + FLOOR.w - nw - 14));
+      }
+      if (lM != null) {
+        const cy = s.y + s.h / 2;
+        const nh = Math.round(clamp(mToPx_Y(lM), 36, 175));
+        s.h = nh;
+        s.y = Math.round(clamp(cy - nh / 2, FLOOR.y + 14, FLOOR.y + FLOOR.h - nh - 14));
+      }
+      if (hM != null) s.heightM = Number(clamp(hM, 2.4, 9.0).toFixed(1));
+    });
+    if (dimScope === "all") {
+      if (wM != null) rackWidthM = Number(clamp(wM, 1.5, 6.0).toFixed(1));
+      if (lM != null) rackLengthM = Number(clamp(lM, 3.0, 10.0).toFixed(1));
+      if (hM != null) rackHeightM = Number(clamp(hM, 2.4, 9.0).toFixed(1));
+    }
+    recomputeRoute();
+    syncInspector();
+    syncSummary();
+    syncDimControls();
+    if (commit) saveToLocalAndBackend();
+  }
+
+  function syncSummary() {
+    const avg = shelves.length ? Math.round(shelves.reduce((a, s) => a + s.used, 0) / shelves.length) : 0;
+    const palletCap = shelves.length * rackTiers * 2;
+    const totalVol = Math.round(shelves.reduce((sum, s) => sum + pxToM_X(s.w) * pxToM_Y(s.h) * (Number.isFinite(s.heightM) ? s.heightM : rackHeightM), 0));
+    document.getElementById("bayCountLbl").textContent = `${shelves.length} BAYS`;
+    document.getElementById("sumArea").textContent = `${(lengthM * widthM).toLocaleString("en-IN")} m²`;
+    document.getElementById("sumFill").textContent = `${avg}%`;
+    document.getElementById("sumDist").textContent = `${routeData.totalM} m`;
+    const estSec = Math.round(routeData.totalM / 1.2) + (routeData.stopsCount || 0) * 8;
+    document.getElementById("sumTime").textContent = `${estSec} s`;
+    document.getElementById("sumStops").textContent = String(routeData.stopsCount || 0);
+    const sr = document.getElementById("sumRacks"), sp = document.getElementById("sumPallets"), sv = document.getElementById("sumVol");
+    if (sr) sr.textContent = String(shelves.length);
+    if (sp) sp.textContent = String(palletCap);
+    if (sv) sv.textContent = `${totalVol.toLocaleString("en-IN")} m³`;
+    const rc = document.getElementById("rackCountRange"), rv = document.getElementById("rackCountVal");
+    if (rc) rc.value = String(clamp(shelves.length, 2, 24));
+    if (rv) rv.textContent = `${shelves.length} Racks`;
+    syncDimControls();
+  }
+
+  // Dynamic rack count generator — keeps existing bay SKUs/fill and auto-spaces aisles cleanly!
+  const EXTRA_SKUS = [
+    ["Copper Coils", "fast"], ["Gear Housings", "standard"], ["LED Panels", "fast"],
+    ["Safety Helmets", "reserve"], ["Pneumatic Pipes", "standard"], ["Battery Packs", "fast"],
+    ["Steel Bolts", "reserve"], ["Solar Inverters", "fast"], ["Rubber Seals", "standard"],
+    ["Thermal Foils", "reserve"], ["Motor Drivers", "fast"], ["Cable Drums", "standard"]
+  ];
+  function buildAutoRackLayout(count) {
+    const n = clamp(Math.round(count), 2, 24);
+    const rows = n > 16 ? 3 : 2;
+    const cols = Math.ceil(n / rows);
+    const zoneX0 = 132, zoneX1 = 790;
+    const zoneY0 = 84, zoneY1 = rows === 3 ? 404 : 408;
+    const aisleX = cols >= 8 ? 28 : (cols >= 6 ? 36 : 46);
+    const aisleY = rows === 3 ? 34 : 58;
+    const bayW = Math.max(36, Math.min(76, Math.floor((zoneX1 - zoneX0 - aisleX * (cols - 1)) / cols)));
+    const bayH = Math.max(76, Math.floor((zoneY1 - zoneY0 - aisleY * (rows - 1)) / rows));
+    const totalRowW = bayW * cols + aisleX * (cols - 1);
+    const startX = Math.round(zoneX0 + ((zoneX1 - zoneX0) - totalRowW) / 2);
+    const rowLetters = ["A", "B", "C", "D", "E", "F"];
+    const existing = shelves.slice();
+    const out = [];
+    for (let i = 0; i < n; i++) {
+      const r = Math.floor(i / cols);
+      const c = i % cols;
+      const old = existing[i];
+      const extra = EXTRA_SKUS[i % EXTRA_SKUS.length];
+      const colPair = Math.floor(i / rows);
+      const id = old ? old.id : `${rowLetters[colPair % rowLetters.length]}-${String(r + 1).padStart(2, "0")}`;
+      const uniqId = out.some(x => x.id === id) ? `R-${String(i + 1).padStart(2, "0")}` : id;
+      out.push({
+        id: uniqId,
+        x: Math.round(startX + c * (bayW + aisleX)),
+        y: Math.round(zoneY0 + r * (bayH + aisleY)),
+        w: bayW,
+        h: bayH,
+        used: old ? old.used : (48 + ((i * 19) % 44)),
+        speed: old ? old.speed : extra[1],
+        sku: old ? old.sku : extra[0]
+      });
+    }
+    return out;
+  }
+  function setRackCount(count, showMsg = true) {
+    const target = clamp(Math.round(count), 2, 24);
+    if (target === shelves.length && shelves.length > 0) return;
+    shelves = buildAutoRackLayout(target);
+    pickQueue = pickQueue.filter(id => shelves.some(s => s.id === id));
+    if (!pickQueue.length && shelves.length) pickQueue = [shelves[0].id, shelves[shelves.length - 1].id].filter((v, i, a) => a.indexOf(v) === i);
+    if (!shelves.some(s => s.id === selectedId)) selectedId = shelves[0]?.id || "";
+    recomputeRoute();
+    syncInspector();
+    syncSummary();
+    saveToLocalAndBackend();
+    if (showMsg) showToast(`Warehouse set to ${target} racks (${target * rackTiers * 2} pallet slots)`);
+  }
+
+  function syncInspector() {
+    const s = shelves.find(x => x.id === selectedId) || shelves[0];
+    if (!s) return;
+    selectedId = s.id;
+    const roleMap = { fast: "FAST MOVER", standard: "STANDARD BAY", reserve: "BULK RESERVE" };
+    inspBadge.textContent = s.id;
+    inspRole.textContent = `${roleMap[s.speed] || "BAY"} · ${s.used >= 85 ? "OVERSTOCK ALERT" : "ACTIVE"}`;
+    inspName.textContent = s.sku || "Unassigned SKU";
+    inspSku.value = s.sku || "";
+    inspClass.value = s.speed;
+    inspFill.value = String(s.used);
+    inspFillVal.textContent = `${s.used}%`;
+    const idEl = document.getElementById("inspDims");
+    const sH = Number.isFinite(s.heightM) ? s.heightM : rackHeightM;
+    if (idEl) idEl.textContent = `${pxToM_X(s.w).toFixed(1)} × ${pxToM_Y(s.h).toFixed(1)} × ${sH.toFixed(1)} m`;
+    const inQ = pickQueue.includes(s.id);
+    inspQueueBtn.textContent = inQ ? "✓ In queue" : "+ Pick stop";
+    inspQueueBtn.classList.toggle("is-on", inQ);
+    if (dimScope === "selected") syncDimControls();
+  }
+
+  // ---- True Orthographic CAD Isometric Engine (Per-Primitive Depth Sort + Backface Culling) ----
+  let W = 1440, H = 900, DPR = 1;
+  function resize() {
+    DPR = Math.min(window.devicePixelRatio || 1, 2);
+    W = window.innerWidth; H = window.innerHeight;
+    cv.width = Math.round(W * DPR); cv.height = Math.round(H * DPR);
+    ctx.setTransform(DPR, 0, 0, DPR, 0, 0);
+  }
+  window.addEventListener("resize", resize);
+  resize();
+
+  function makeProjector() {
+    const cy = Math.cos(cam.yaw), sy = Math.sin(cam.yaw);
+    const cp = Math.cos(cam.pitch), sp = Math.sin(cam.pitch);
+    // Frame strictly inside the safe area between left & right HUD rails!
+    const safeL = W > 960 ? 258 : (W > 680 ? 216 : 12);
+    const safeR = W > 960 ? 286 : (W > 680 ? 236 : 12);
+    const safeT = W > 680 ? 78 : 108;
+    const safeB = W > 680 ? 84 : 272;
+    const availW = Math.max(240, W - safeL - safeR);
+    const availH = Math.max(220, H - safeT - safeB);
+    // Total scene footprint includes warehouse (48m) + east docked truck (11.5m)
+    const sceneW = 68, sceneH = 41;
+    const baseScale = Math.min(availW / sceneW, availH / sceneH) * 0.98 * cam.zoom;
+    const ox = safeL + availW / 2 - (W > 960 ? baseScale * 5.6 : 0);
+    const oy = safeT + availH / 2 + (W > 680 ? 18 : 6);
+    const project = (x, y, z) => {
+      const dx = x - cam.tx, dz = z - cam.tz;
+      const rx = dx * cy - dz * sy;
+      const rz = dx * sy + dz * cy;
+      const ry = y * cp - rz * sp;
+      // Exact orthographic distance AWAY from camera (larger = further back -> draw first!)
+      const depth = -y * sp - rz * cp;
+      return { x: ox + rx * baseScale, y: oy - ry * baseScale, d: depth, s: baseScale };
+    };
+    project.fwd = [sy * cp, sp, cy * cp];
+    project.scale = baseScale;
+    project.ox = ox;
+    project.oy = oy;
+    project.cy = cy; project.sy = sy;
+    project.cp = cp; project.sp = sp;
+    return project;
+  }
+
+  // Exact orthographic screen-to-floor-plane raycast (y = 0)
+  function screenToFloor(clientX, clientY) {
+    const r = cv.getBoundingClientRect();
+    const mx = clientX - r.left, my = clientY - r.top;
+    const p = makeProjector();
+    const rx = (mx - p.ox) / p.scale;
+    const ry = -(my - p.oy) / p.scale;
+    const rz = -ry / Math.max(0.18, p.sp);
+    const dx = rx * p.cy + rz * p.sy;
+    const dz = -rx * p.sy + rz * p.cy;
+    const wx3 = cam.tx + dx, wz3 = cam.tz + dz;
+    return { x: CX + wx3 / W_SCALE, y: CY + wz3 / W_SCALE };
+  }
+
+  function isRackPlacementValid(s, nx, ny) {
+    if (nx < FLOOR.x + 14 || ny < FLOOR.y + 14 || nx + s.w > FLOOR.x + FLOOR.w - 14 || ny + s.h > FLOOR.y + FLOOR.h - 14) return false;
+    // Keep Receiving & Dispatch staging pads clear
+    const pads = [{ x: 72, y: 424, w: 84, h: 58 }, { x: 748, y: 424, w: 88, h: 58 }];
+    for (const p of pads) {
+      if (nx < p.x + p.w + 8 && nx + s.w + 8 > p.x && ny < p.y + p.h + 8 && ny + s.h + 8 > p.y) return false;
+    }
+    // Keep comfortable gap between racks
+    for (const o of shelves) {
+      if (o.id === s.id) continue;
+      if (nx < o.x + o.w + 14 && nx + s.w + 14 > o.x && ny < o.y + o.h + 14 && ny + s.h + 14 > o.y) return false;
+    }
+    return true;
+  }
+
+  function pushObstaclePrims(prims, proj, ts) {
+    obstacles.forEach(o => {
+      const ox = w2x(o.x), oz = w2z(o.y);
+      const pulse = 0.65 + 0.35 * Math.sin(ts * 0.006);
+      if (o.type === "spill") {
+        // Glossy amber hazard spill pool + pulsing dashed caution ring + mini A-frame sign
+        const d = proj(ox, 0.06, oz).d;
+        prims.push({
+          d: d + 4,
+          y: 0.05,
+          draw: () => {
+            const pts = [];
+            for (let i = 0; i < 14; i++) {
+              const a = (i / 14) * Math.PI * 2;
+              const rad = 1.65 + 0.32 * Math.sin(i * 2.4);
+              pts.push([ox + Math.cos(a) * rad, 0.05, oz + Math.sin(a) * rad * 0.85]);
+            }
+            poly(proj, pts, "rgba(217,154,43,0.72)", "#B45309", 1.2);
+            const ring = [];
+            for (let i = 0; i < 18; i++) {
+              const a = (i / 18) * Math.PI * 2;
+              ring.push([ox + Math.cos(a) * 2.1, 0.06, oz + Math.sin(a) * 2.1]);
+            }
+            ctx.save(); ctx.setLineDash([4, 4]);
+            poly(proj, ring, null, `rgba(220,38,38,${pulse.toFixed(2)})`, 1.4);
+            ctx.restore();
+          }
+        });
+        pushBox(prims, proj, ox - 0.35, 0.06, oz - 0.14, ox + 0.35, 0.95, oz + 0.14, "#F59E0B", "#1C1A17", { lw: 0.7 });
+      } else if (o.type === "pallet") {
+        // Blocked dropped wooden pallet + red-striped hazard crate
+        pushBox(prims, proj, ox - 1.15, 0.04, oz - 0.95, ox + 1.15, 0.24, oz + 0.95, "#C2955A", "rgba(0,0,0,0.3)", { lw: 0.6 });
+        pushBox(prims, proj, ox - 0.95, 0.25, oz - 0.78, ox + 0.95, 1.45, oz + 0.78, "#DC2626", "#fff", { tape: true, lw: 0.85 });
+      } else {
+        // Safety traffic cone: black rubber base + bright orange stacked pyramid + reflective band
+        pushBox(prims, proj, ox - 0.68, 0.04, oz - 0.68, ox + 0.68, 0.20, oz + 0.68, "#1F2226", null);
+        pushBox(prims, proj, ox - 0.48, 0.20, oz - 0.48, ox + 0.48, 0.72, oz + 0.48, "#F97316", "rgba(0,0,0,0.22)", { lw: 0.55 });
+        pushBox(prims, proj, ox - 0.34, 0.72, oz - 0.34, ox + 0.34, 1.02, oz + 0.34, "#F8FAFC", "rgba(0,0,0,0.18)", { lw: 0.4 });
+        pushBox(prims, proj, ox - 0.22, 1.02, oz - 0.22, ox + 0.22, 1.48, oz + 0.22, "#F97316", "rgba(0,0,0,0.2)", { lw: 0.45 });
+        const ring = [];
+        for (let i = 0; i < 16; i++) {
+          const a = (i / 16) * Math.PI * 2;
+          ring.push([ox + Math.cos(a) * 1.35, 0.05, oz + Math.sin(a) * 1.35]);
+        }
+        prims.push({ d: proj(ox, 0.05, oz).d + 5, y: 0.04, draw: () => poly(proj, ring, `rgba(249,115,22,${(0.14 * pulse).toFixed(2)})`, `rgba(249,115,22,${pulse.toFixed(2)})`, 1.1) });
+      }
+    });
+  }
+
+  function poly(proj, pts, fill, stroke, lw = 1) {
+    const pr = pts.map(p => proj(p[0], p[1], p[2]));
+    ctx.beginPath();
+    ctx.moveTo(pr[0].x, pr[0].y);
+    for (let i = 1; i < pr.length; i++) ctx.lineTo(pr[i].x, pr[i].y);
+    ctx.closePath();
+    if (fill) { ctx.fillStyle = fill; ctx.fill(); }
+    if (stroke) { ctx.strokeStyle = stroke; ctx.lineWidth = lw; ctx.stroke(); }
+    return pr;
+  }
+
+  function shade(hex, f) {
+    const n = parseInt(hex.slice(1), 16);
+    const r = Math.min(255, Math.max(0, Math.round(((n >> 16) & 255) * f)));
+    const g = Math.min(255, Math.max(0, Math.round(((n >> 8) & 255) * f)));
+    const b = Math.min(255, Math.max(0, Math.round((n & 255) * f)));
+    return `rgb(${r},${g},${b})`;
+  }
+
+  function tintHex(hex, f) {
+    const n = parseInt(hex.slice(1), 16);
+    const r = Math.min(255, Math.max(0, Math.round(((n >> 16) & 255) * f))).toString(16).padStart(2, "0");
+    const g = Math.min(255, Math.max(0, Math.round(((n >> 8) & 255) * f))).toString(16).padStart(2, "0");
+    const b = Math.min(255, Math.max(0, Math.round((n & 255) * f))).toString(16).padStart(2, "0");
+    return `#${r}${g}${b}`;
+  }
+
+  // Oriented box drawing with directional studio lighting & exact screen-space face culling
+  function drawSolidBox(proj, x0, y0, z0, x1, y1, z1, baseHex, strokeCol = "rgba(0,0,0,0.2)", opts = null) {
+    const faces = [
+      { pts: [[x0,y1,z0],[x1,y1,z0],[x1,y1,z1],[x0,y1,z1]], f: 1.11, id: "top" },   // +Y
+      { pts: [[x0,y0,z1],[x1,y0,z1],[x1,y1,z1],[x0,y1,z1]], f: 0.93, id: "south" }, // +Z
+      { pts: [[x1,y0,z0],[x0,y0,z0],[x0,y1,z0],[x1,y1,z0]], f: 0.78, id: "north" }, // -Z
+      { pts: [[x1,y0,z1],[x1,y0,z0],[x1,y1,z0],[x1,y1,z1]], f: 0.85, id: "east" },  // +X
+      { pts: [[x0,y0,z0],[x0,y0,z1],[x0,y1,z1],[x0,y1,z0]], f: 0.71, id: "west" }   // -X
+    ];
+    // Draw far faces first within box (strictly 3 visible faces at any camera angle)
+    const cy = Math.cos(cam.yaw), sy = Math.sin(cam.yaw);
+    const vis = faces.map(fc => {
+      const pr = fc.pts.map(p => proj(p[0], p[1], p[2]));
+      const d = (pr[0].d + pr[1].d + pr[2].d + pr[3].d) / 4;
+      // Backface check via face normal dot view vector
+      let show = true;
+      if (fc.id === "south") show = cy > -0.02;
+      else if (fc.id === "north") show = cy < 0.02;
+      else if (fc.id === "east") show = sy > -0.02;
+      else if (fc.id === "west") show = sy < 0.02;
+      return { fc, pr, d, show };
+    }).filter(x => x.show).sort((a, b) => b.d - a.d);
+
+    vis.forEach(({ fc, pr }) => {
+      const fill = (opts && opts.faceColors && opts.faceColors[fc.id]) ? opts.faceColors[fc.id] : shade(baseHex, fc.f);
+      ctx.beginPath();
+      ctx.moveTo(pr[0].x, pr[0].y);
+      ctx.lineTo(pr[1].x, pr[1].y);
+      ctx.lineTo(pr[2].x, pr[2].y);
+      ctx.lineTo(pr[3].x, pr[3].y);
+      ctx.closePath();
+      ctx.fillStyle = fill;
+      ctx.fill();
+      if (strokeCol) { ctx.strokeStyle = strokeCol; ctx.lineWidth = (opts && opts.lw) || 0.7; ctx.stroke(); }
+
+      // Optional crisp carton packing tape stripe on top face!
+      if (opts && opts.tape && fc.id === "top") {
+        const xm = (x0 + x1) / 2;
+        const t0 = proj(xm - 0.18, y1 + 0.01, z0 + 0.08);
+        const t1 = proj(xm + 0.18, y1 + 0.01, z0 + 0.08);
+        const t2 = proj(xm + 0.18, y1 + 0.01, z1 - 0.08);
+        const t3 = proj(xm - 0.18, y1 + 0.01, z1 - 0.08);
+        ctx.beginPath(); ctx.moveTo(t0.x, t0.y); ctx.lineTo(t1.x, t1.y); ctx.lineTo(t2.x, t2.y); ctx.lineTo(t3.x, t3.y); ctx.closePath();
+        ctx.fillStyle = "rgba(255,255,255,0.28)"; ctx.fill();
+      }
+      // Optional crisp cobalt trailer side stripe painted only on visible side face!
+      if (opts && opts.trailerStripe && (fc.id === "south" || fc.id === "north")) {
+        const zz = fc.id === "south" ? z1 + 0.01 : z0 - 0.01;
+        poly(proj, [[x0+0.1,1.55,zz],[x1-0.1,1.55,zz],[x1-0.1,2.4,zz],[x0+0.1,2.4,zz]], "#2F63FF", null);
+      }
+      // Optional rear red tail lights only when west face visible
+      if (opts && opts.tailLights && fc.id === "west") {
+        poly(proj, [[x0-0.02,0.88,z0+0.25],[x0-0.02,1.22,z0+0.25],[x0-0.02,1.22,z0+0.68],[x0-0.02,0.88,z0+0.68]], "#DC2626", null);
+        poly(proj, [[x0-0.02,0.88,z1-0.68],[x0-0.02,1.22,z1-0.68],[x0-0.02,1.22,z1-0.25],[x0-0.02,0.88,z1-0.25]], "#DC2626", null);
+        // Rear roll-up dock door panel lines
+        for (let ry = 1.1; ry < 3.6; ry += 0.52) {
+          const a = proj(x0 - 0.01, ry, z0 + 0.35), b = proj(x0 - 0.01, ry, z1 - 0.35);
+          ctx.beginPath(); ctx.moveTo(a.x, a.y); ctx.lineTo(b.x, b.y);
+          ctx.strokeStyle = "rgba(0,0,0,0.18)"; ctx.lineWidth = 0.7; ctx.stroke();
+        }
+      }
+      // Optional cab windshield only when east face visible
+      if (opts && opts.windshield && fc.id === "east") {
+        poly(proj, [[x1+0.02,1.52,z0+0.42],[x1+0.02,1.52,z1-0.42],[x1+0.02,2.48,z1-0.42],[x1+0.02,2.48,z0+0.42]], "#7FB5F9", "rgba(0,0,0,0.28)", 0.7);
+      }
+      if (opts && opts.cabSide && (fc.id === "south" || fc.id === "north")) {
+        const zz = fc.id === "south" ? z1 + 0.01 : z0 - 0.01;
+        poly(proj, [[x0+0.55,1.55,zz],[x1-0.3,1.55,zz],[x1-0.3,2.42,zz],[x0+0.55,2.42,zz]], "#7FB5F9", "rgba(0,0,0,0.22)", 0.6);
+      }
+    });
+  }
+
+  // Exact world-space primitive collector — globally sorted back-to-front!
+  function pushBox(prims, proj, x0, y0, z0, x1, y1, z1, baseHex, strokeCol, opts) {
+    const cx = (x0 + x1) / 2, cy = (y0 + y1) / 2, cz = (z0 + z1) / 2;
+    // Key depth: true orthographic camera depth; small Y bias so pallets stay below cartons & lower beams below upper
+    const d = proj(cx, cy, cz).d;
+    prims.push({
+      d,
+      y: cy,
+      draw: () => drawSolidBox(proj, x0, y0, z0, x1, y1, z1, baseHex, strokeCol, opts)
+    });
+  }
+
+  function bayBaseColor(s) {
+    if (heatMode) {
+      if (s.used >= 85) return "#C35933";
+      if (s.used >= 65) return "#D99A2B";
+      return "#2F63FF";
+    }
+    if (s.used >= 85) return "#C35933";
+    if (s.speed === "fast") return "#2F63FF";
+    if (s.speed === "reserve") return "#596375";
+    return "#9C9384";
+  }
+
+  function pushForkliftPrims(prims, proj, fx, fz, angle, hasBox, t) {
+    const ca = Math.cos(angle), sa = Math.sin(angle);
+    const local = (lx, ly, lz) => [fx + lx * ca - lz * sa, ly, fz + lx * sa + lz * ca];
+    const fkD = proj(fx, 1.0, fz).d;
+    prims.push({
+      d: fkD,
+      y: 1.0,
+      draw: () => {
+        // Ground contact shadow
+        poly(proj, [[-1.5,0.06,-1.05],[1.75,0.06,-1.05],[1.75,0.06,1.05],[-1.5,0.06,1.05]].map(p => local(...p)), "rgba(0,0,0,0.22)", null);
+        const drawL = (x0,y0,z0,x1,y1,z1,col,stroke="rgba(0,0,0,0.3)") => {
+          const faces = [
+            { p: [[x0,y1,z0],[x1,y1,z0],[x1,y1,z1],[x0,y1,z1]], k: 1.1 },
+            { p: [[x0,y0,z1],[x1,y0,z1],[x1,y1,z1],[x0,y1,z1]], k: 0.92 },
+            { p: [[x1,y0,z0],[x0,y0,z0],[x0,y1,z0],[x1,y1,z0]], k: 0.78 },
+            { p: [[x1,y0,z1],[x1,y0,z0],[x1,y1,z0],[x1,y1,z1]], k: 0.85 },
+            { p: [[x0,y0,z0],[x0,y0,z1],[x0,y1,z1],[x0,y1,z0]], k: 0.72 }
+          ].map(fc => {
+            const pr = fc.p.map(p => proj(...local(...p)));
+            return { pr, d: (pr[0].d + pr[1].d + pr[2].d + pr[3].d) / 4, k: fc.k };
+          }).sort((a, b) => b.d - a.d);
+          faces.forEach(fc => {
+            ctx.beginPath(); ctx.moveTo(fc.pr[0].x, fc.pr[0].y);
+            for (let i = 1; i < 4; i++) ctx.lineTo(fc.pr[i].x, fc.pr[i].y);
+            ctx.closePath(); ctx.fillStyle = shade(col, fc.k); ctx.fill();
+            if (stroke) { ctx.strokeStyle = stroke; ctx.lineWidth = 0.65; ctx.stroke(); }
+          });
+        };
+        // 4 wheels
+        drawL(-1.1, 0.02, -0.92, -0.55, 0.56, -0.68, "#1F2226");
+        drawL(-1.1, 0.02, 0.68, -0.55, 0.56, 0.92, "#1F2226");
+        drawL(0.35, 0.02, -0.96, 0.95, 0.64, -0.68, "#1F2226");
+        drawL(0.35, 0.02, 0.68, 0.95, 0.64, 0.96, "#1F2226");
+        // Chassis & counterweight
+        drawL(-1.32, 0.34, -0.78, 0.92, 1.28, 0.78, "#E8A322");
+        drawL(-1.32, 0.62, -0.78, -0.75, 1.48, 0.78, "#26282C");
+        // Overhead safety guard frame + roof
+        drawL(-0.98, 1.28, -0.7, -0.82, 2.55, -0.56, "#2A2D33", null);
+        drawL(-0.98, 1.28, 0.56, -0.82, 2.55, 0.7, "#2A2D33", null);
+        drawL(0.22, 1.28, -0.7, 0.38, 2.55, -0.56, "#2A2D33", null);
+        drawL(0.22, 1.28, 0.56, 0.38, 2.55, 0.7, "#2A2D33", null);
+        drawL(-1.0, 2.52, -0.72, 0.42, 2.66, 0.72, "#2A2D33");
+        // Mast rails & forks
+        drawL(0.95, 0.24, -0.58, 1.18, 3.05, -0.38, "#3B4048");
+        drawL(0.95, 0.24, 0.38, 1.18, 3.05, 0.58, "#3B4048");
+        drawL(1.18, 0.28, -0.48, 2.38, 0.39, -0.26, "#5C626C");
+        drawL(1.18, 0.28, 0.26, 2.38, 0.39, 0.48, "#5C626C");
+        if (hasBox) {
+          drawL(1.24, 0.40, -0.62, 2.32, 0.56, 0.62, "#C2955A"); // wood pallet
+          drawL(1.28, 0.57, -0.56, 2.28, 1.48, 0.56, "#2F63FF"); // picked load
+        }
+        // Pulsing amber roof beacon
+        const bp = proj(...local(-0.32, 2.86, 0));
+        const glow = 0.55 + 0.45 * Math.sin(t * 0.011);
+        ctx.beginPath(); ctx.arc(bp.x, bp.y, Math.max(3.2, bp.s * 0.25), 0, Math.PI * 2);
+        ctx.fillStyle = `rgba(255,190,40,${glow.toFixed(2)})`; ctx.fill();
+      }
+    });
+  }
+
+  function pushDeliveryTruckPrims(prims, proj) {
+    // Parked realistic white/cobalt delivery truck docked cleanly at east Dispatch bay!
+    const x0 = F_HW + 0.85, x1 = F_HW + 10.6;
+    const z0 = w2z(420), z1 = w2z(484);
+    // Ground contact shadow (drawn immediately on floor plane before truck)
+    poly(proj, [[x0-0.1,0.04,z0-0.25],[x1+0.4,0.04,z0-0.25],[x1+0.4,0.04,z1+0.45],[x0-0.1,0.04,z1+0.45]], isNight ? "rgba(0,0,0,0.45)" : "rgba(28,26,23,0.16)", null);
+
+    // 4 rubber wheels with crisp dark tread
+    pushBox(prims, proj, x0 + 0.95, 0, z0 - 0.12, x0 + 2.05, 0.72, z0 + 0.32, "#1C1E22", "rgba(0,0,0,0.35)");
+    pushBox(prims, proj, x0 + 0.95, 0, z1 - 0.32, x0 + 2.05, 0.72, z1 + 0.12, "#1C1E22", "rgba(0,0,0,0.35)");
+    pushBox(prims, proj, x0 + 7.65, 0, z0 - 0.12, x0 + 8.75, 0.72, z0 + 0.32, "#1C1E22", "rgba(0,0,0,0.35)");
+    pushBox(prims, proj, x0 + 7.65, 0, z1 - 0.32, x0 + 8.75, 0.72, z1 + 0.12, "#1C1E22", "rgba(0,0,0,0.35)");
+
+    // Trailer cargo box (crisp white/cream with true face-culled cobalt side stripe & rear door!)
+    pushBox(prims, proj, x0, 0.62, z0, x0 + 6.9, 3.85, z1, isNight ? "#E2E7F0" : "#F6F4EE", "rgba(28,26,23,0.22)", {
+      trailerStripe: true,
+      tailLights: true,
+      lw: 0.8
+    });
+    // Subtle roof KV rail accent
+    pushBox(prims, proj, x0 + 0.5, 3.86, (z0+z1)/2 - 0.36, x0 + 6.4, 3.94, (z0+z1)/2 + 0.36, "#2F63FF", null);
+    // Tractor cab with true face-culled windshield & side windows
+    pushBox(prims, proj, x0 + 7.05, 0.62, z0 + 0.22, x1, 2.85, z1 - 0.22, "#1E2530", "rgba(0,0,0,0.35)", {
+      windshield: true,
+      cabSide: true,
+      lw: 0.8
+    });
+  }
+
+  function getForkliftPose() {
+    if (!routeData.pts.length || routeData.totalPx <= 0) {
+      return { x: w2x(startPoint.x), z: w2z(startPoint.y), ang: 0, target: "Standby", carried: false };
+    }
+    const { pts, cumLen, stopMarks } = routeData;
+    const d = Math.max(0, Math.min(routeData.totalPx, simProgress));
+    let idx = 0;
+    while (idx < cumLen.length - 2 && cumLen[idx + 1] < d) idx++;
+    const segLen = Math.max(1e-4, cumLen[idx + 1] - cumLen[idx]);
+    const t = (d - cumLen[idx]) / segLen;
+    const x = pts[idx].x + (pts[idx + 1].x - pts[idx].x) * t;
+    const z = pts[idx].z + (pts[idx + 1].z - pts[idx].z) * t;
+    const ang = Math.atan2(pts[idx + 1].z - pts[idx].z, pts[idx + 1].x - pts[idx].x);
+    const nextStop = stopMarks.find(sm => sm.atLen > d + 0.1);
+    const carried = stopMarks.some(sm => sm.atLen <= d);
+    return { x, z, ang, target: nextStop ? `Bay ${nextStop.id} (${nextStop.sku})` : "Dispatch Staging", carried };
+  }
+
+  function renderFrame(ts) {
+    // Smooth camera easing
+    cam.yaw += (cam.wYaw - cam.yaw) * 0.12;
+    cam.pitch += (cam.wPitch - cam.pitch) * 0.12;
+    cam.zoom += (cam.wZoom - cam.zoom) * 0.14;
+
+    // Advance forklift simulation
+    if (simPlaying && routeData.totalPx > 0) {
+      simProgress += 0.055 * simSpeed * 2.2;
+      if (simProgress >= routeData.totalPx) simProgress = 0;
+    }
+    const fk = getForkliftPose();
+    if (followForklift) {
+      cam.wTx = fk.x; cam.wTz = fk.z;
+    }
+    cam.tx += (cam.wTx - cam.tx) * 0.1;
+    cam.tz += (cam.wTz - cam.tz) * 0.1;
+
+    // Update bottom HUD readout
+    const pct = routeData.totalPx > 0 ? Math.min(100, (simProgress / routeData.totalPx) * 100) : 0;
+    document.getElementById("simTarget").textContent = fk.target;
+    document.getElementById("simDist").textContent = `${Math.round(routeData.totalM * (pct / 100))} / ${routeData.totalM} m`;
+    document.getElementById("simProgBar").style.width = `${pct.toFixed(1)}%`;
+
+    // Clean studio gradient backdrop
+    const bgGrad = ctx.createLinearGradient(0, 0, 0, H);
+    if (isNight) {
+      bgGrad.addColorStop(0, "#0A0F18");
+      bgGrad.addColorStop(1, "#131C2B");
+    } else {
+      bgGrad.addColorStop(0, "#E9E3D5");
+      bgGrad.addColorStop(1, "#F7F4EC");
+    }
+    ctx.fillStyle = bgGrad;
+    ctx.fillRect(0, 0, W, H);
+
+    const proj = makeProjector();
+
+    // Thick beveled architectural concrete foundation slab
+    drawSolidBox(proj, -F_HW - 0.9, -1.35, -F_HD - 0.9, F_HW + 0.9, 0, F_HD + 0.9, isNight ? "#1E2634" : "#CFC8B8", isNight ? "rgba(148,180,255,0.14)" : "rgba(28,26,23,0.18)");
+    poly(proj, [[-F_HW,0.01,-F_HD],[F_HW,0.01,-F_HD],[F_HW,0.01,F_HD],[-F_HW,0.01,F_HD]], isNight ? "#141B27" : "#FBFAF6", isNight ? "rgba(148,180,255,0.22)" : "rgba(28,26,23,0.3)", 1.1);
+
+    // Subtle metric floor grid
+    ctx.strokeStyle = isNight ? "rgba(120,160,255,0.075)" : "rgba(28,26,23,0.055)";
+    ctx.lineWidth = 0.75;
+    for (let x = -F_HW + 4; x < F_HW; x += 4) {
+      const a = proj(x, 0.02, -F_HD), b = proj(x, 0.02, F_HD);
+      ctx.beginPath(); ctx.moveTo(a.x, a.y); ctx.lineTo(b.x, b.y); ctx.stroke();
+    }
+    for (let z = -F_HD + 4; z < F_HD; z += 4) {
+      const a = proj(-F_HW, 0.02, z), b = proj(F_HW, 0.02, z);
+      ctx.beginPath(); ctx.moveTo(a.x, a.y); ctx.lineTo(b.x, b.y); ctx.stroke();
+    }
+
+    // Main safety walkway guide stripes dynamically centered inside the open central forklift aisle!
+    const topMax = shelves.filter(s => s.y < 230).reduce((m, s) => Math.max(m, s.y + s.h), 208);
+    const botMin = shelves.filter(s => s.y >= 230).reduce((m, s) => Math.min(m, s.y), 296);
+    const aisleZ = w2z((topMax + botMin) / 2);
+    ctx.strokeStyle = isNight ? "rgba(234,179,8,0.22)" : "rgba(217,154,43,0.42)";
+    ctx.lineWidth = 1.6;
+    ctx.setLineDash([8, 6]);
+    [aisleZ - 1.9, aisleZ + 1.9].forEach(z => {
+      const a = proj(-F_HW + 2.2, 0.03, z), b = proj(F_HW - 2.2, 0.03, z);
+      ctx.beginPath(); ctx.moveTo(a.x, a.y); ctx.lineTo(b.x, b.y); ctx.stroke();
+    });
+    ctx.setLineDash([]);
+
+    // Receiving & Dispatch floor staging pads (labels offset cleanly away from the route line!)
+    const drawZonePad = (x, y, w, h, fill, label, labelOffsetZ) => {
+      const x0 = w2x(x), z0 = w2z(y), x1 = w2x(x + w), z1 = w2z(y + h);
+      poly(proj, [[x0,0.035,z0],[x1,0.035,z0],[x1,0.035,z1],[x0,0.035,z1]], fill, isNight ? "rgba(255,255,255,0.28)" : "rgba(28,26,23,0.38)", 1);
+      const cp = proj((x0 + x1) / 2, 0.06, (z0 + z1) / 2 + labelOffsetZ);
+      ctx.font = "700 8.5px 'JetBrains Mono', monospace";
+      ctx.textAlign = "center"; ctx.textBaseline = "middle";
+      ctx.fillStyle = isNight ? "rgba(255,255,255,0.78)" : "#2F2B25";
+      ctx.fillText(label, cp.x, cp.y);
+    };
+    drawZonePad(72, 424, 84, 58, isNight ? "rgba(217,154,43,0.16)" : "rgba(217,154,43,0.2)", "RECEIVING", 1.15);
+    drawZonePad(748, 424, 88, 58, isNight ? "rgba(47,99,255,0.2)" : "rgba(47,99,255,0.16)", "DISPATCH", 0.55);
+
+    // 3D animated glowing aisle route (painted cleanly on floor under racks)
+    if (showRoute && routeData.pts.length > 1) {
+      const rPr = routeData.pts.map(p => proj(p.x, 0.09, p.z));
+      ctx.beginPath(); ctx.moveTo(rPr[0].x, rPr[0].y);
+      for (let i = 1; i < rPr.length; i++) ctx.lineTo(rPr[i].x, rPr[i].y);
+      ctx.strokeStyle = isNight ? "rgba(96,165,250,0.28)" : "rgba(47,99,255,0.22)";
+      ctx.lineWidth = 8.5; ctx.lineCap = "round"; ctx.lineJoin = "round"; ctx.stroke();
+
+      ctx.beginPath(); ctx.moveTo(rPr[0].x, rPr[0].y);
+      for (let i = 1; i < rPr.length; i++) ctx.lineTo(rPr[i].x, rPr[i].y);
+      ctx.strokeStyle = isNight ? "#60A5FA" : "#2F63FF";
+      ctx.lineWidth = 3; ctx.stroke();
+
+      ctx.beginPath(); ctx.moveTo(rPr[0].x, rPr[0].y);
+      for (let i = 1; i < rPr.length; i++) ctx.lineTo(rPr[i].x, rPr[i].y);
+      ctx.setLineDash([6, 10]); ctx.lineDashOffset = -(ts * 0.03);
+      ctx.strokeStyle = "#fff"; ctx.lineWidth = 1.4; ctx.stroke();
+      ctx.setLineDash([]);
+    }
+
+    // Cutaway architectural back walls with steel portal columns, clerestory windows & loading dock door!
+    const maxRackH3D = shelves.reduce((m, s) => Math.max(m, (Number.isFinite(s.heightM) ? s.heightM : rackHeightM)), rackHeightM);
+    const WALL_H = Math.max(8.6, maxRackH3D * 1.02 + 2.0);
+    const cy = Math.cos(cam.yaw), sy = Math.sin(cam.yaw);
+    if (showWalls) {
+      const wallFill = isNight ? "rgba(38,52,78,0.42)" : "rgba(226,220,208,0.58)";
+      const wallLine = isNight ? "rgba(148,180,255,0.24)" : "rgba(28,26,23,0.22)";
+      const winFill = isNight ? "rgba(96,165,250,0.12)" : "rgba(165,205,245,0.38)";
+      const colCol = isNight ? "#4B5D79" : "#8F887A";
+      // Back north/south wall
+      const wz = cy >= 0 ? -F_HD : F_HD;
+      poly(proj, [[-F_HW,0,wz],[F_HW,0,wz],[F_HW,WALL_H,wz],[-F_HW,WALL_H,wz]], wallFill, wallLine, 1);
+      // Clerestory translucent window strip along top of back wall
+      poly(proj, [[-F_HW+1.5,5.8,wz],[F_HW-1.5,5.8,wz],[F_HW-1.5,7.6,wz],[-F_HW+1.5,7.6,wz]], winFill, wallLine, 0.7);
+      // Structural steel pilasters
+      for (let wx = -F_HW + 8; wx < F_HW; wx += 12) {
+        const a = proj(wx, 0, wz), b = proj(wx, WALL_H, wz);
+        ctx.beginPath(); ctx.moveTo(a.x, a.y); ctx.lineTo(b.x, b.y);
+        ctx.strokeStyle = colCol; ctx.lineWidth = 2.2; ctx.stroke();
+      }
+      // Side west/east cutaway wall
+      const wx = sy >= 0 ? -F_HW : F_HW;
+      poly(proj, [[wx,0,-F_HD],[wx,0,F_HD],[wx,WALL_H,F_HD],[wx,WALL_H,-F_HD]], wallFill, wallLine, 1);
+      poly(proj, [[wx,5.8,-F_HD+1.5],[wx,5.8,F_HD-1.5],[wx,7.6,F_HD-1.5],[wx,7.6,-F_HD+1.5]], winFill, wallLine, 0.7);
+    }
+
+    // Real corrugated loading dock bay door on east wall right behind the truck!
+    const dZ0 = w2z(418), dZ1 = w2z(486);
+    if (sy < 0.05) {
+      poly(proj, [[F_HW-0.02,0,dZ0],[F_HW-0.02,0,dZ1],[F_HW-0.02,4.4,dZ1],[F_HW-0.02,4.4,dZ0]], isNight ? "#222B3B" : "#C9C3B7", isNight ? "#60A5FA" : "#3E3A34", 1.2);
+      for (let dy = 0.65; dy < 4.3; dy += 0.55) {
+        const a = proj(F_HW-0.02, dy, dZ0), b = proj(F_HW-0.02, dy, dZ1);
+        ctx.beginPath(); ctx.moveTo(a.x, a.y); ctx.lineTo(b.x, b.y);
+        ctx.strokeStyle = "rgba(0,0,0,0.22)"; ctx.lineWidth = 0.7; ctx.stroke();
+      }
+    }
+
+    // Ground shadows under all racks first (so shadows NEVER cover boxes!)
+    shelves.forEach(s => {
+      const x0 = w2x(s.x), z0 = w2z(s.y), x1 = w2x(s.x + s.w), z1 = w2z(s.y + s.h);
+      poly(proj, [[x0-0.18,0.03,z0-0.18],[x1+0.32,0.03,z0-0.18],[x1+0.32,0.03,z1+0.32],[x0-0.18,0.03,z1+0.32]], isNight ? "rgba(0,0,0,0.38)" : "rgba(28,26,23,0.12)", null);
+    });
+
+    // Global per-primitive draw array — EVERY post, beam, pallet, carton, forklift & truck sorted accurately!
+    const prims = [];
+    const pendingLabels = [];
+    const postW = 0.16;
+    bayHitRegions = [];
+
+    shelves.forEach(s => {
+      const sHeightM = Number.isFinite(s.heightM) ? s.heightM : rackHeightM;
+      const totalH = sHeightM * 1.02;
+      const tierH = (totalH - 0.16) / rackTiers;
+      const x0 = w2x(s.x), z0 = w2z(s.y), x1 = w2x(s.x + s.w), z1 = w2z(s.y + s.h);
+      const isSel = s.id === selectedId, isHov = s.id === hoveredId;
+      const col = bayBaseColor(s);
+      const postCol = isSel ? "#2F63FF" : (isNight ? "#4A5A75" : "#343A44");
+      const beamCol = isSel ? "#4676FF" : (isNight ? "#3B82F6" : "#E06D2B");
+
+      // 4 individual upright steel corner posts (depth-sorted against ALL cartons!)
+      [[x0,z0],[x1-postW,z0],[x0,z1-postW],[x1-postW,z1-postW]].forEach(([px, pz]) => {
+        pushBox(prims, proj, px, 0, pz, px + postW, totalH, pz + postW, postCol, null);
+      });
+
+      // Multi-tier industrial racking: steel load beams + wooden Euro-pallets + cartons!
+      const maxBoxes = rackTiers * 2;
+      const numBoxes = Math.max(1, Math.round((s.used / 100) * maxBoxes));
+      const zMid = (z0 + z1) / 2;
+      let placed = 0;
+
+      for (let lv = 0; lv < rackTiers; lv++) {
+        const by = lv * tierH + 0.12;
+        const beamH = 0.13;
+        // Front & back horizontal load beams (clean open rack rails — NEVER opaque slabs!)
+        if (lv > 0) {
+          pushBox(prims, proj, x0, by, z0, x0 + postW, by + beamH, z1, beamCol, null);
+          pushBox(prims, proj, x1 - postW, by, z0, x1, by + beamH, z1, beamCol, null);
+          pushBox(prims, proj, x0, by, z0, x1, by + beamH, z0 + postW, beamCol, null);
+          pushBox(prims, proj, x0, by, z1 - postW, x1, by + beamH, z1, beamCol, null);
+        }
+
+        const slots = [[z0 + 0.28, zMid - 0.14], [zMid + 0.14, z1 - 0.28]];
+        slots.forEach(([sz0, sz1]) => {
+          if (placed >= numBoxes) return;
+          // Warm wooden Euro-pallet base
+          pushBox(prims, proj, x0 + 0.24, by + (lv > 0 ? beamH : 0), sz0, x1 - 0.24, by + (lv > 0 ? beamH : 0) + 0.14, sz1, "#C2955A", "rgba(0,0,0,0.22)", { lw: 0.55 });
+          // Shrink-wrapped / velocity-colored carton load with packing tape stripe
+          const isOverTop = !heatMode && lv === rackTiers - 1 && s.used >= 85;
+          const boxCol = isHov ? "#60A5FA" : (isOverTop ? "#C35933" : (placed % 2 === 0 ? col : tintHex(col, 0.90)));
+          const boxY0 = by + (lv > 0 ? beamH : 0) + 0.15;
+          const boxY1 = by + tierH - 0.18;
+          pushBox(prims, proj, x0 + 0.28, boxY0, sz0 + 0.05, x1 - 0.28, boxY1, sz1 - 0.05, boxCol, isSel ? "#fff" : "rgba(0,0,0,0.2)", {
+            tape: true,
+            lw: isSel ? 1.0 : 0.65
+          });
+          placed++;
+        });
+      }
+
+      // Ground cobalt selection / live drag collision halo
+      const isDragThis = dragRack && dragRack.id === s.id;
+      if (isSel || isHov || isDragThis) {
+        const badDrop = isDragThis && !dragRack.valid;
+        poly(
+          proj,
+          [[x0-0.32,0.06,z0-0.32],[x1+0.32,0.06,z0-0.32],[x1+0.32,0.06,z1+0.32],[x0-0.32,0.06,z1+0.32]],
+          badDrop ? "rgba(220,38,38,0.24)" : (isDragThis ? "rgba(47,99,255,0.24)" : (isSel ? "rgba(47,99,255,0.14)" : "rgba(217,154,43,0.14)")),
+          badDrop ? "#DC2626" : (isSel || isDragThis ? "#2F63FF" : "#D99A2B"),
+          isDragThis ? 2.8 : 2.1
+        );
+      }
+
+      // Accurate 2D hit box for click-to-inspect
+      const cp = proj((x0 + x1) / 2, totalH / 2, (z0 + z1) / 2);
+      const topP = proj((x0 + x1) / 2, totalH + 0.15, (z0 + z1) / 2);
+      const botP = proj((x0 + x1) / 2, 0, (z0 + z1) / 2);
+      const rW = Math.max(24, Math.abs(proj(x1, totalH / 2, z1).x - proj(x0, totalH / 2, z0).x) * 0.78 + 16);
+      const rH = Math.max(28, Math.abs(botP.y - topP.y) + 20);
+      bayHitRegions.push({ id: s.id, d: cp.d, x: topP.x - rW / 2, y: topP.y - 10, w: rW, h: rH });
+
+      // Queue sleek floating bay tag with leader tick line
+      if (showLabels) {
+        pendingLabels.push({
+          depth: cp.d,
+          isSel,
+          anchor: proj((x0 + x1) / 2, totalH + 0.05, (z0 + z1) / 2),
+          lp: proj((x0 + x1) / 2, totalH + 1.15, (z0 + z1) / 2),
+          tag: `${s.id} · ${s.used}%`
+        });
+      }
+    });
+
+    // Ghost preview pad while hovering in Block Aisle mode
+    if (editMode === "block" && hoverFloorPt) {
+      const hx = w2x(hoverFloorPt.x), hz = w2z(hoverFloorPt.y);
+      const ok = !isBlockedXY(hoverFloorPt.x, hoverFloorPt.y, true);
+      const ring = [];
+      for (let i = 0; i < 16; i++) {
+        const a = (i / 16) * Math.PI * 2;
+        ring.push([hx + Math.cos(a) * 1.4, 0.08, hz + Math.sin(a) * 1.4]);
+      }
+      poly(proj, ring, ok ? "rgba(249,115,22,0.22)" : "rgba(220,38,38,0.28)", ok ? "#F97316" : "#DC2626", 1.8);
+    }
+
+    // Push obstacles (#31), forklift & parked delivery truck into the EXACT same global depth-sorted queue!
+    pushObstaclePrims(prims, proj, ts);
+    pushForkliftPrims(prims, proj, fk.x, fk.z, fk.ang, fk.carried, ts);
+    pushDeliveryTruckPrims(prims, proj);
+
+    // Sort globally back-to-front (largest depth first, lower elevation tie-breaker)
+    prims.sort((a, b) => (Math.abs(b.d - a.d) > 0.05 ? b.d - a.d : a.y - b.y)).forEach(p => p.draw());
+
+    // Draw sleek floating bay labels with thin leader ticks cleanly on top!
+    if (showLabels && pendingLabels.length) {
+      pendingLabels.sort((a, b) => (a.isSel === b.isSel ? b.depth - a.depth : a.isSel ? 1 : -1));
+      ctx.font = "600 8.5px 'JetBrains Mono', monospace";
+      ctx.textAlign = "center"; ctx.textBaseline = "middle";
+      pendingLabels.forEach(({ anchor, lp, tag, isSel }) => {
+        ctx.beginPath(); ctx.moveTo(anchor.x, anchor.y); ctx.lineTo(lp.x, lp.y + 8);
+        ctx.strokeStyle = isSel ? "#2F63FF" : (isNight ? "rgba(148,180,255,0.45)" : "rgba(28,26,23,0.32)");
+        ctx.lineWidth = 1; ctx.stroke();
+
+        const tw = ctx.measureText(tag).width + 10;
+        ctx.fillStyle = isSel ? "#2F63FF" : (isNight ? "rgba(12,18,28,0.92)" : "rgba(17,17,17,0.88)");
+        ctx.fillRect(lp.x - tw / 2, lp.y - 8, tw, 15.5);
+        if (isSel) { ctx.strokeStyle = "#fff"; ctx.lineWidth = 1; ctx.strokeRect(lp.x - tw / 2, lp.y - 8, tw, 15.5); }
+        ctx.fillStyle = "#fff";
+        ctx.fillText(tag, lp.x, lp.y);
+      });
+    }
+
+    // Floating numbered route stop beacons
+    if (showRoute && routeData.stopMarks.length) {
+      routeData.stopMarks.forEach(sm => {
+        const bp = proj(w2x(sm.pt.x), 2.35 + Math.sin(ts * 0.005 + sm.num) * 0.2, w2z(sm.pt.y));
+        ctx.beginPath(); ctx.arc(bp.x, bp.y, 10, 0, Math.PI * 2);
+        ctx.fillStyle = "#2F63FF"; ctx.fill();
+        ctx.strokeStyle = "#fff"; ctx.lineWidth = 2; ctx.stroke();
+        ctx.font = "700 9.5px 'JetBrains Mono', monospace";
+        ctx.fillStyle = "#fff"; ctx.textAlign = "center"; ctx.textBaseline = "middle";
+        ctx.fillText(String(sm.num), bp.x, bp.y + 0.5);
+      });
+    }
+
+    requestAnimationFrame(renderFrame);
+  }
+
+  // ---- Mode Bar (#31 Blocked-Aisle & #37 Drag-to-Move Racks) ----
+  const hintChip = document.getElementById("hintChip");
+  const blockSub = document.getElementById("blockSub");
+  const MODE_HINTS = {
+    orbit: "DRAG TO ORBIT · SCROLL TO ZOOM · CLICK RACK TO EDIT",
+    move:  "DRAG ANY 3D RACK TO MOVE · ROUTE RECOMPUTES LIVE EVERY FRAME",
+    block: "CLICK OPEN AISLE TO DROP OBSTACLE · CLICK OBSTACLE TO REMOVE"
+  };
+  function setMode(m) {
+    editMode = m;
+    dragRack = null;
+    hoverFloorPt = null;
+    document.querySelectorAll("[data-mode]").forEach(b => b.classList.toggle("is-on", b.dataset.mode === m));
+    blockSub.hidden = m !== "block";
+    cv.classList.toggle("is-move-mode", m === "move");
+    cv.classList.toggle("is-block-mode", m === "block");
+    cv.classList.remove("is-dragging-rack");
+    if (hintChip) hintChip.textContent = MODE_HINTS[m] || MODE_HINTS.orbit;
+    updateDeltaBadge();
+  }
+  document.querySelectorAll("[data-mode]").forEach(b => b.addEventListener("click", () => setMode(b.dataset.mode)));
+  document.querySelectorAll("[data-obs]").forEach(b => b.addEventListener("click", () => {
+    obstacleType = b.dataset.obs;
+    document.querySelectorAll("[data-obs]").forEach(x => x.classList.toggle("is-on", x === b));
+  }));
+  document.getElementById("clearObsBtn").addEventListener("click", () => {
+    obstacles = [];
+    recomputeRoute();
+    saveToLocalAndBackend();
+    showToast("Cleared all aisle obstacles");
+  });
+
+  // ---- Orbit / Zoom / Click-to-Inspect / Move Racks / Block Aisle Interaction ----
+  let dragging = false, moved = false, lx = 0, ly = 0;
+  function hitBay(clientX, clientY) {
+    const r = cv.getBoundingClientRect();
+    const mx = clientX - r.left, my = clientY - r.top;
+    // Check nearest-to-camera first
+    const sorted = [...bayHitRegions].sort((a, b) => a.d - b.d);
+    return sorted.find(h => mx >= h.x && mx <= h.x + h.w && my >= h.y && my <= h.y + h.h) || null;
+  }
+
+  cv.addEventListener("pointerdown", (e) => {
+    if (editMode === "block") {
+      const fp = screenToFloor(e.clientX, e.clientY);
+      // Clicking an existing obstacle removes it immediately
+      const existingIdx = obstacles.findIndex(o => Math.hypot(fp.x - o.x, fp.y - o.y) < (o.r || 20) + 8);
+      if (existingIdx !== -1) {
+        const rem = obstacles.splice(existingIdx, 1)[0];
+        recomputeRoute();
+        saveToLocalAndBackend();
+        showToast(`Removed ${rem.type} obstacle`);
+        return;
+      }
+      // Otherwise drop new obstacle on walkable aisle floor
+      if (fp.x < FLOOR.x + 18 || fp.x > FLOOR.x + FLOOR.w - 18 || fp.y < FLOOR.y + 18 || fp.y > FLOOR.y + FLOOR.h - 18) return;
+      if (shelves.some(s => fp.x > s.x - 4 && fp.x < s.x + s.w + 4 && fp.y > s.y - 4 && fp.y < s.y + s.h + 4)) {
+        showToast("Click an open aisle, not inside a rack");
+        return;
+      }
+      const prevM = routeData.totalM;
+      obstacles.push({
+        id: "obs_" + Date.now(),
+        type: obstacleType,
+        x: Math.round(fp.x),
+        y: Math.round(fp.y),
+        r: OBS_RADII[obstacleType] || 18
+      });
+      recomputeRoute();
+      saveToLocalAndBackend();
+      const diff = routeData.totalM - prevM;
+      if (blockedLegCount > 0) showToast(`⚠ Aisle fully blocked — route trapped!`);
+      else showToast(`Dropped ${obstacleType} · ${diff > 0 ? `+${diff} m reroute` : "route clear"}`);
+      return;
+    }
+
+    if (editMode === "move") {
+      const hit = hitBay(e.clientX, e.clientY);
+      if (hit) {
+        const s = shelves.find(x => x.id === hit.id);
+        if (s) {
+          const fp = screenToFloor(e.clientX, e.clientY);
+          selectedId = s.id;
+          syncInspector();
+          dragRack = {
+            id: s.id,
+            origX: s.x, origY: s.y,
+            offsetX: fp.x - s.x,
+            offsetY: fp.y - s.y,
+            valid: true,
+            startDistM: routeData.totalM
+          };
+          cv.classList.add("is-dragging-rack");
+          cv.setPointerCapture?.(e.pointerId);
+          updateDeltaBadge();
+          return;
+        }
+      }
+    }
+
+    dragging = true; moved = false; lx = e.clientX; ly = e.clientY;
+    cv.classList.add("is-dragging");
+    cv.setPointerCapture?.(e.pointerId);
+  });
+
+  cv.addEventListener("pointermove", (e) => {
+    if (dragRack) {
+      const s = shelves.find(x => x.id === dragRack.id);
+      if (!s) return;
+      const fp = screenToFloor(e.clientX, e.clientY);
+      const nx = Math.round((fp.x - dragRack.offsetX) / 8) * 8;
+      const ny = Math.round((fp.y - dragRack.offsetY) / 8) * 8;
+      s.x = clamp(nx, FLOOR.x + 14, FLOOR.x + FLOOR.w - s.w - 14);
+      s.y = clamp(ny, FLOOR.y + 14, FLOOR.y + FLOOR.h - s.h - 14);
+      dragRack.valid = isRackPlacementValid(s, s.x, s.y);
+      recomputeRoute(true); // Live frame-by-frame route recompute!
+      return;
+    }
+
+    if (editMode === "block") {
+      hoverFloorPt = screenToFloor(e.clientX, e.clientY);
+    }
+
+    if (dragging) {
+      const dx = e.clientX - lx, dy = e.clientY - ly;
+      if (Math.hypot(dx, dy) > 4) moved = true;
+      cam.wYaw += dx * 0.0075;
+      cam.wPitch = clamp(cam.wPitch + dy * 0.006, 0.22, 1.42);
+      lx = e.clientX; ly = e.clientY;
+    } else {
+      const hit = hitBay(e.clientX, e.clientY);
+      hoveredId = hit ? hit.id : null;
+      cv.classList.toggle("is-hover-bay", Boolean(hit));
+    }
+  });
+
+  cv.addEventListener("pointerup", (e) => {
+    if (dragRack) {
+      const s = shelves.find(x => x.id === dragRack.id);
+      if (s && !dragRack.valid) {
+        s.x = dragRack.origX; s.y = dragRack.origY;
+        showToast(`Snapped ${s.id} back (overlaps rack/pad)`);
+      } else if (s) {
+        const diff = routeData.totalM - dragRack.startDistM;
+        showToast(`Moved ${s.id} · Route now ${routeData.totalM} m (${diff > 0 ? "+" : ""}${diff} m)`);
+      }
+      dragRack = null;
+      cv.classList.remove("is-dragging-rack");
+      recomputeRoute();
+      saveToLocalAndBackend();
+      return;
+    }
+    if (dragging && !moved) {
+      const hit = hitBay(e.clientX, e.clientY);
+      if (hit) {
+        selectedId = hit.id;
+        syncInspector();
+        showToast(`Selected rack ${hit.id}`);
+      }
+    }
+    dragging = false; cv.classList.remove("is-dragging");
+  });
+  cv.addEventListener("pointercancel", () => {
+    if (dragRack) {
+      const s = shelves.find(x => x.id === dragRack.id);
+      if (s) { s.x = dragRack.origX; s.y = dragRack.origY; }
+      dragRack = null;
+      recomputeRoute();
+      cv.classList.remove("is-dragging-rack");
+    }
+    dragging = false; cv.classList.remove("is-dragging");
+  });
+  cv.addEventListener("wheel", (e) => {
+    e.preventDefault();
+    cam.wZoom = clamp(cam.wZoom * (e.deltaY < 0 ? 1.12 : 0.89), 0.55, 2.2);
+  }, { passive: false });
+
+  // Camera presets
+  const CAM_PRESETS = {
+    iso:   { yaw: -0.62, pitch: 0.56, zoom: 1.0,  tx: 0, tz: 0 },
+    top:   { yaw: 0.0,   pitch: 1.42, zoom: 0.98, tx: 0, tz: 0 },
+    dock:  { yaw: -1.55, pitch: 0.34, zoom: 1.12, tx: 0, tz: 0 },
+    aisle: { yaw: 0.32,  pitch: 0.26, zoom: 1.42, tx: -4, tz: 2 }
+  };
+  document.querySelectorAll("[data-cam]").forEach(btn => {
+    btn.addEventListener("click", () => {
+      const p = CAM_PRESETS[btn.dataset.cam]; if (!p) return;
+      followForklift = false; document.getElementById("optFollow").checked = false;
+      cam.wYaw = p.yaw; cam.wPitch = p.pitch; cam.wZoom = p.zoom; cam.wTx = p.tx; cam.wTz = p.tz;
+      document.querySelectorAll("[data-cam]").forEach(b => b.classList.toggle("is-on", b === btn));
+    });
+  });
+  document.getElementById("zoomInBtn").addEventListener("click", () => { cam.wZoom = clamp(cam.wZoom * 1.18, 0.55, 2.2); });
+  document.getElementById("zoomOutBtn").addEventListener("click", () => { cam.wZoom = clamp(cam.wZoom * 0.84, 0.55, 2.2); });
+
+  // Layer toggles
+  document.getElementById("optWalls").addEventListener("change", (e) => { showWalls = e.target.checked; });
+  document.getElementById("optLabels").addEventListener("change", (e) => { showLabels = e.target.checked; });
+  document.getElementById("optHeat").addEventListener("change", (e) => { heatMode = e.target.checked; });
+  document.getElementById("optRoute").addEventListener("change", (e) => { showRoute = e.target.checked; });
+  document.getElementById("optFollow").addEventListener("change", (e) => {
+    followForklift = e.target.checked;
+    if (!followForklift) { cam.wTx = 0; cam.wTz = 0; }
+  });
+  document.getElementById("rackCountRange").addEventListener("input", (e) => {
+    setRackCount(Number(e.target.value), false);
+  });
+  document.getElementById("rackCountRange").addEventListener("change", (e) => {
+    showToast(`Warehouse set to ${shelves.length} racks (${shelves.length * rackTiers * 2} pallet slots)`);
+  });
+  document.getElementById("rackSubBtn").addEventListener("click", () => setRackCount(shelves.length - 1, true));
+  document.getElementById("rackAddBtn").addEventListener("click", () => setRackCount(shelves.length + 1, true));
+  document.getElementById("scopeAllBtn").addEventListener("click", () => { dimScope = "all"; syncDimControls(); });
+  document.getElementById("scopeSelBtn").addEventListener("click", () => { dimScope = "selected"; syncDimControls(); });
+  document.getElementById("rackWRange").addEventListener("input", (e) => applyRackDimensions({ wM: Number(e.target.value) }, false));
+  document.getElementById("rackWRange").addEventListener("change", (e) => { applyRackDimensions({ wM: Number(e.target.value) }, true); showToast(`Rack width set to ${Number(e.target.value).toFixed(1)} m`); });
+  document.getElementById("rackLRange").addEventListener("input", (e) => applyRackDimensions({ lM: Number(e.target.value) }, false));
+  document.getElementById("rackLRange").addEventListener("change", (e) => { applyRackDimensions({ lM: Number(e.target.value) }, true); showToast(`Rack length set to ${Number(e.target.value).toFixed(1)} m`); });
+  document.getElementById("rackHRange").addEventListener("input", (e) => applyRackDimensions({ hM: Number(e.target.value) }, false));
+  document.getElementById("rackHRange").addEventListener("change", (e) => { applyRackDimensions({ hM: Number(e.target.value) }, true); showToast(`Rack height set to ${Number(e.target.value).toFixed(1)} m`); });
+  document.getElementById("tiersRange").addEventListener("input", (e) => {
+    rackTiers = Number(e.target.value);
+    document.getElementById("tiersVal").textContent = `${rackTiers} Levels`;
+    syncSummary();
+    saveToLocalAndBackend();
+  });
+
+  // Inspector live edits (syncs back to 2D Planner & Node.js backend!)
+  inspSku.addEventListener("change", () => {
+    const s = shelves.find(x => x.id === selectedId); if (!s) return;
+    s.sku = inspSku.value.trim() || "Unassigned SKU";
+    syncInspector(); recomputeRoute(); saveToLocalAndBackend();
+    showToast(`Updated ${s.id} SKU`);
+  });
+  inspClass.addEventListener("change", () => {
+    const s = shelves.find(x => x.id === selectedId); if (!s) return;
+    s.speed = inspClass.value; syncInspector(); saveToLocalAndBackend();
+  });
+  inspFill.addEventListener("input", () => {
+    const s = shelves.find(x => x.id === selectedId); if (!s) return;
+    s.used = Number(inspFill.value); inspFillVal.textContent = `${s.used}%`;
+    syncInspector(); syncSummary(); saveToLocalAndBackend();
+  });
+  inspQueueBtn.addEventListener("click", () => {
+    if (!selectedId) return;
+    if (pickQueue.includes(selectedId)) pickQueue = pickQueue.filter(id => id !== selectedId);
+    else pickQueue.push(selectedId);
+    syncInspector(); recomputeRoute(); saveToLocalAndBackend();
+    showToast(pickQueue.includes(selectedId) ? `Queued ${selectedId} in 3D route` : `Removed ${selectedId} from route`);
+  });
+  document.getElementById("inspFocusBtn").addEventListener("click", () => {
+    const s = shelves.find(x => x.id === selectedId); if (!s) return;
+    followForklift = false; document.getElementById("optFollow").checked = false;
+    cam.wTx = w2x(s.x + s.w / 2); cam.wTz = w2z(s.y + s.h / 2); cam.wZoom = 1.55;
+  });
+
+  // Simulation controls
+  const simPlayBtn = document.getElementById("simPlayBtn");
+  simPlayBtn.addEventListener("click", () => {
+    simPlaying = !simPlaying;
+    simPlayBtn.textContent = simPlaying ? "❚❚ Pause" : "▶ Play";
+  });
+  document.getElementById("simRestartBtn").addEventListener("click", () => { simProgress = 0; });
+  document.getElementById("simSpeed").addEventListener("change", (e) => { simSpeed = Number(e.target.value) || 2; });
+
+  // Theme / Snapshot / Sync buttons
+  const themeBtn = document.getElementById("themeBtn");
+  themeBtn.addEventListener("click", () => {
+    isNight = !isNight;
+    document.body.classList.toggle("theme-night", isNight);
+    themeBtn.textContent = isNight ? "Studio Paper" : "Blueprint Night";
+  });
+  document.getElementById("shotBtn").addEventListener("click", () => {
+    const a = document.createElement("a");
+    a.download = "kv-warehouse-3d-twin.png";
+    a.href = cv.toDataURL("image/png");
+    a.click();
+    showToast("Saved 3D snapshot PNG");
+  });
+  document.getElementById("syncBtn").addEventListener("click", () => {
+    saveToLocalAndBackend();
+    showToast("Synced 3D layout to 2D Floor Planner!");
+  });
+
+  // Boot: load localStorage immediately, then hydrate from Node.js backend if signed in!
+  async function boot() {
+    if (new URLSearchParams(location.search).get("theme") === "night") {
+      isNight = true;
+      document.body.classList.add("theme-night");
+      themeBtn.textContent = "Studio Paper";
+    }
+    const local = readLocalStore();
+    if (local.planner) applyPlannerData(local.planner);
+    else { recomputeRoute(); syncInspector(); syncSummary(); }
+
+    if (/^https?:$/i.test(location.protocol)) {
+      try {
+        const me = await (await fetch("/api/auth/me", { credentials: "include" })).json();
+        if (me.authenticated) {
+          backendOnline = true;
+          const [whRes, wsRes] = await Promise.all([
+            fetch("/api/warehouses", { credentials: "include" }).then(r => r.json()),
+            fetch("/api/workspace", { credentials: "include" }).then(r => r.json())
+          ]);
+          if (whRes.warehouses?.[0]?.name) whName = whRes.warehouses[0].name;
+          if (wsRes.workspace?.planner) applyPlannerData(wsRes.workspace.planner);
+          else if (whRes.warehouses?.[0]) {
+            lengthM = whRes.warehouses[0].lengthM || lengthM;
+            widthM = whRes.warehouses[0].widthM || widthM;
+            whTitle.textContent = `${whName} (${lengthM} × ${widthM} m)`;
+            recomputeRoute();
+          }
+          showToast(`Synced live warehouse: ${whName}`);
+        }
+      } catch {}
+    }
+    requestAnimationFrame(renderFrame);
+  }
+  boot();
+})();
+</script>
+</body>
+</html>
