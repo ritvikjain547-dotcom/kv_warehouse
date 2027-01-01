@@ -1,10 +1,8 @@
 {
   "version": 2,
   "rewrites": [
-    { "source": "/api/(.*)", "destination": "/api/index.js" },
     { "source": "/lib/(.*)", "destination": "/404" },
     { "source": "/data/(.*)", "destination": "/404" },
-    { "source": "/server.js", "destination": "/404" },
     { "source": "/package.json", "destination": "/404" },
     { "source": "/package-lock.json", "destination": "/404" }
   ],

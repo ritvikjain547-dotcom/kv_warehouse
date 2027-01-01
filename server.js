@@ -433,23 +433,44 @@ async function handleAPI(req, res, urlObj) {
   return sendJSON(res, 404, { error: "API endpoint not found." });
 }
 
-const server = http.createServer(async (req, res) => {
+let readyPromise = null;
+function ensureAppReady() {
+  if (!readyPromise) {
+    readyPromise = (async () => {
+      await initDB();
+      await ensureDemoUser();
+    })().catch((err) => {
+      readyPromise = null;
+      throw err;
+    });
+  }
+  return readyPromise;
+}
+
+async function requestHandler(req, res) {
   try {
-    const urlObj = new URL(req.url || "/", `http://${req.headers.host || "localhost"}`);
+    const proto = req.headers["x-forwarded-proto"] || "http";
+    const host = req.headers.host || "localhost";
+    const urlObj = new URL(req.url || "/", `${proto}://${host}`);
     if (urlObj.pathname.startsWith("/api/")) {
+      // Only connect to MongoDB for API requests so static landing & 3D pages always load instantly!
+      if (!urlObj.pathname.startsWith("/api/cities")) {
+        await ensureAppReady();
+      }
       await handleAPI(req, res, urlObj);
     } else {
       serveStatic(req, res, decodeURIComponent(urlObj.pathname));
     }
   } catch (err) {
     console.error("Server error:", err);
-    if (!res.headersSent) sendJSON(res, 500, { error: "Internal server error" });
+    if (!res.headersSent) sendJSON(res, 500, { error: "Internal server error: " + (err.message || "unknown") });
   }
-});
+}
+
+const server = http.createServer(requestHandler);
 
 async function start() {
-  await initDB();
-  await ensureDemoUser();
+  await ensureAppReady();
   const dbStatus = await getDbStatus();
 
   server.listen(PORT, HOST, () => {
@@ -472,4 +493,7 @@ if (require.main === module) {
   });
 }
 
-module.exports = { handleAPI, server };
+// Export directly as a (req, res) handler function for Vercel's root entrypoint
+requestHandler.handleAPI = handleAPI;
+requestHandler.server = server;
+module.exports = requestHandler;
